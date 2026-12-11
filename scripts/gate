@@ -1,0 +1,77 @@
+#!/bin/sh
+# This repository's gate (`.lanes` `gate`), run by integration lanes and CI:
+# README "Validation" in full, Python harness unit tests, plus every fixture verifier.
+# Only the exit code counts, and the gate fails when the suites ran no tests.
+set -eu
+
+# Optional per-host heavy lock (e.g. /run/dispatch/ci-gate.lock on Linux CI runners).
+# Re-exec before `cd` so relative `$0` stays valid; use `-o` when util-linux `flock` supports it
+# so long-lived helpers such as `sccache` do not inherit the lock fd.
+heavy_lock=${CI_HEAVY_LOCK:-${LANES_HEAVY_LOCK:-}}
+if [ -n "$heavy_lock" ] && [ "${_HEUR_GATE_LOCKED:-0}" != "1" ] && command -v flock >/dev/null 2>&1; then
+    lock_dir=$(dirname "$heavy_lock")
+    [ -d "$lock_dir" ] || mkdir -p "$lock_dir"
+    export _HEUR_GATE_LOCKED=1
+    echo "gate: acquiring heavy lock $heavy_lock" >&2
+    if flock --help 2>&1 | grep -q -- '--close'; then
+        exec flock -o "$heavy_lock" sh "$0" "$@"
+    else
+        exec flock "$heavy_lock" sh "$0" "$@"
+    fi
+fi
+
+cd "$(dirname "$0")/.."
+
+# Default to offline builds so `.lanes` and offline runners use cached dependencies;
+# callers may override by exporting CARGO_NET_OFFLINE=false.
+: "${CARGO_NET_OFFLINE:=true}"
+export CARGO_NET_OFFLINE
+
+tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/heur-gate.XXXXXX")
+cleanup() {
+    rm -rf "$tmpdir"
+}
+trap cleanup EXIT
+trap 'cleanup; trap - HUP; kill -HUP $$' HUP
+trap 'cleanup; trap - INT; kill -INT $$' INT
+trap 'cleanup; trap - TERM; kill -TERM $$' TERM
+
+cargo +stable fmt --all -- --check
+cargo +stable check --workspace --exclude heur-hir --locked
+
+# Guardrail: stable `heur` dependency tree must never pull in `sembed-rs`.
+if cargo +stable tree --locked -p heur | grep -q 'sembed-rs'; then
+    echo "gate: sembed-rs unexpectedly present in heur dependency tree" >&2
+    exit 1
+fi
+
+total=0
+suite() {
+    outf="$tmpdir/suite.out"
+    rcf="$tmpdir/suite.rc"
+    rm -f "$outf" "$rcf"
+    {
+        rc=0
+        "$@" 2>&1 || rc=$?
+        printf '%s\n' "$rc" >"$rcf"
+    } | tee "$outf"
+    rc=$(cat "$rcf" 2>/dev/null || printf '1\n')
+    [ -n "$rc" ] || rc=1
+    n=$(sed -n 's/^test result: [a-zA-Z]*\. \([0-9]*\) passed.*/\1/p' "$outf" | awk '{ s += $1 } END { print s + 0 }')
+    total=$((total + n))
+    [ "$rc" -eq 0 ] || exit "$rc"
+}
+
+suite cargo +stable test --locked -p heur
+cargo +stable build --locked -p heur --bin heur
+cargo +nightly build --locked -p heur-hir --bin heur-hir
+suite cargo +nightly test --locked -p heur-hir
+[ "$total" -gt 0 ] || { echo "gate: no tests ran" >&2; exit 1; }
+
+echo "gate: python3 unittest (scripts/test_*.py)"
+PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest discover -s scripts -p 'test_*.py'
+
+for v in fixtures/*/verify.sh; do
+    echo "gate: $v"
+    (cd "$(dirname "$v")" && ./verify.sh)
+done

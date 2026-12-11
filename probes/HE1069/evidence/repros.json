@@ -1,0 +1,601 @@
+{
+  "command": "timeout --kill-after=5s 180s heur scan --format json -- cargo +nightly check --locked --offline",
+  "cwd": "probes/HE1069/repros",
+  "scan_exit_code": 0,
+  "rustc": "rustc 1.102.0-nightly (5f4effd57 2026-11-13)",
+  "reproduction_functions": [
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_01_show_task",
+      "line": 32,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 1,
+      "total_sites": 1,
+      "espei": 0.0
+    },
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_02_project_rows",
+      "line": 41,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 0,
+      "total_sites": 0,
+      "espei": 0.0
+    },
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_03_import",
+      "line": 65,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 1,
+      "total_sites": 1,
+      "espei": 0.0
+    },
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_04_store_display_ids",
+      "line": 79,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 1,
+      "handled": 1,
+      "total_sites": 2,
+      "espei": 0.0
+    },
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_05_scoped_alias",
+      "line": 88,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 2,
+      "total_sites": 3,
+      "espei": 0.75
+    },
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_06_resolve_status_alias_in_tx",
+      "line": 110,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 5,
+      "total_sites": 5,
+      "espei": 0.0
+    },
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_07_supersession_index",
+      "line": 129,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 0,
+      "total_sites": 0,
+      "espei": 0.0
+    },
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_08_hydrate",
+      "line": 147,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 0,
+      "total_sites": 0,
+      "espei": 0.0
+    },
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_09_map_rows",
+      "line": 159,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 1,
+      "total_sites": 1,
+      "espei": 0.0
+    }
+  ],
+  "site_findings": [
+    {
+      "path": "src/lib.rs",
+      "line": 35,
+      "fn_name": "he1069_01_show_task",
+      "kind": "handled",
+      "detail": "?"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 67,
+      "fn_name": "he1069_03_import",
+      "kind": "handled",
+      "detail": "?"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 84,
+      "fn_name": "he1069_04_store_display_ids",
+      "kind": "blind_default",
+      "detail": ".unwrap_or_default()"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 83,
+      "fn_name": "he1069_04_store_display_ids",
+      "kind": "handled",
+      "detail": ".and_then()"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 98,
+      "fn_name": "he1069_05_scoped_alias",
+      "kind": "swallowed",
+      "detail": ".ok() statement discard"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 96,
+      "fn_name": "he1069_05_scoped_alias",
+      "kind": "handled",
+      "detail": "?"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 102,
+      "fn_name": "he1069_05_scoped_alias",
+      "kind": "handled",
+      "detail": "match Some/None"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 114,
+      "fn_name": "he1069_06_resolve_status_alias_in_tx",
+      "kind": "handled",
+      "detail": "?"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 121,
+      "fn_name": "he1069_06_resolve_status_alias_in_tx",
+      "kind": "handled",
+      "detail": "?"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 119,
+      "fn_name": "he1069_06_resolve_status_alias_in_tx",
+      "kind": "handled",
+      "detail": "?"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 117,
+      "fn_name": "he1069_06_resolve_status_alias_in_tx",
+      "kind": "handled",
+      "detail": "?"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 117,
+      "fn_name": "he1069_06_resolve_status_alias_in_tx",
+      "kind": "handled",
+      "detail": "?"
+    },
+    {
+      "path": "src/lib.rs",
+      "line": 162,
+      "fn_name": "he1069_09_map_rows",
+      "kind": "handled",
+      "detail": "match Ok/Err"
+    }
+  ],
+  "dilution_functions": [
+    {
+      "path": "src/dilution.rs",
+      "name": "swallowed_10",
+      "line": 5,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 9,
+      "total_sites": 10,
+      "espei": 0.2727272727272727
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "bound_10",
+      "line": 18,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 9,
+      "total_sites": 9,
+      "espei": 0.0
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "default_10",
+      "line": 32,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 1,
+      "handled": 9,
+      "total_sites": 10,
+      "espei": 0.0
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "swallowed_50",
+      "line": 46,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 49,
+      "total_sites": 50,
+      "espei": 0.058823529411764705
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "bound_50",
+      "line": 99,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 49,
+      "total_sites": 49,
+      "espei": 0.0
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "default_50",
+      "line": 153,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 1,
+      "handled": 49,
+      "total_sites": 50,
+      "espei": 0.0
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "swallowed_200",
+      "line": 207,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 199,
+      "total_sites": 200,
+      "espei": 0.014925373134328358
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "bound_200",
+      "line": 410,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 199,
+      "total_sites": 199,
+      "espei": 0.0
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "default_200",
+      "line": 614,
+      "acknowledged": 0,
+      "swallowed": 0,
+      "panic": 0,
+      "blind_default": 1,
+      "handled": 199,
+      "total_sites": 200,
+      "espei": 0.0
+    }
+  ],
+  "hotspots": [
+    {
+      "path": "src/lib.rs",
+      "name": "he1069_05_scoped_alias",
+      "line": 88,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 2,
+      "total_sites": 3,
+      "espei": 0.75
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "swallowed_10",
+      "line": 5,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 9,
+      "total_sites": 10,
+      "espei": 0.2727272727272727
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_01",
+      "line": 818,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_02",
+      "line": 841,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_03",
+      "line": 864,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_04",
+      "line": 887,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_05",
+      "line": 910,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_06",
+      "line": 933,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_07",
+      "line": 956,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_08",
+      "line": 979,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    }
+  ],
+  "dilution_ranks": {
+    "swallowed_10": 2,
+    "swallowed_50": 13,
+    "swallowed_200": 14
+  },
+  "ranking_reference_functions": [
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_01",
+      "line": 818,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_02",
+      "line": 841,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_03",
+      "line": 864,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_04",
+      "line": 887,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_05",
+      "line": 910,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_06",
+      "line": 933,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_07",
+      "line": 956,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_08",
+      "line": 979,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_09",
+      "line": 1002,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    },
+    {
+      "path": "src/dilution.rs",
+      "name": "reference_10",
+      "line": 1025,
+      "acknowledged": 0,
+      "swallowed": 1,
+      "panic": 0,
+      "blind_default": 0,
+      "handled": 19,
+      "total_sites": 20,
+      "espei": 0.14285714285714285
+    }
+  ],
+  "control_candidates_per_function": {
+    "swallowed_10": 1,
+    "bound_10": 1,
+    "default_10": 1,
+    "swallowed_50": 1,
+    "bound_50": 1,
+    "default_50": 1,
+    "swallowed_200": 1,
+    "bound_200": 1,
+    "default_200": 1,
+    "reference_01": 1,
+    "reference_02": 1,
+    "reference_03": 1,
+    "reference_04": 1,
+    "reference_05": 1,
+    "reference_06": 1,
+    "reference_07": 1,
+    "reference_08": 1,
+    "reference_09": 1,
+    "reference_10": 1,
+    "he1069_01_show_task": 1,
+    "he1069_02_project_rows": 2,
+    "he1069_03_import": 1,
+    "he1069_04_store_display_ids": 2,
+    "he1069_05_scoped_alias": 1,
+    "he1069_06_resolve_status_alias_in_tx": 3,
+    "he1069_07_supersession_index": 1,
+    "he1069_08_hydrate": 1
+  },
+  "source_sha256": {
+    "probes/HE1069/repros/src/dilution.rs": "89e8f9723f867100f16374816c405cb3c87c3e9e3276b229b94c7699178ddf34",
+    "probes/HE1069/repros/src/lib.rs": "be1739c3a8aeaa56b81a0cf5a55a7cc7a3cf4b356ec779ceddf2d1bc36b080da"
+  }
+}

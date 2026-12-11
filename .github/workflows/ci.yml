@@ -1,0 +1,54 @@
+name: CI
+
+# Gated locally on dedicated runners via `scripts/gate` + `local-gate` Commit
+# Status while private; manual `workflow_dispatch` only so github.com never
+# runs PR/push gate jobs automatically.
+on:
+  workflow_dispatch:
+  # pull_request:
+  #   branches:
+  #     - main
+  # push:
+  #   branches:
+  #     - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  gate:
+    name: Gate
+    runs-on: [self-hosted, linux, ci-gate]
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run gate
+        shell: bash
+        env:
+          CI_HEAVY_LOCK: /run/dispatch/ci-gate.lock
+          LANES_HEAVY_LOCK: /run/dispatch/ci-gate.lock
+          CARGO_NET_OFFLINE: "false"
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          set -euo pipefail
+          sh scripts/gate
+
+      - name: Check clean working tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --exit-code
+          status="$(git status --porcelain)"
+          if [ -n "$status" ]; then
+            echo "Working tree is dirty after scripts/gate:" >&2
+            printf '%s\n' "$status" >&2
+            exit 1
+          fi

@@ -1,0 +1,14 @@
+# Corpus-harness schema v2 domain doctrine.
+# Assigns common entry points to two architectural peer classes and pins
+# cross-boundary peer labels so advisory duplication clustering exercises
+# cross-boundary partitioning deterministically across vendored crates.
+schema_version = 2
+cross_boundary_peer_classes = ["authority", "boundary"]
+
+[[peer_classes]]
+class = "authority"
+globs = ["src/lib.rs", "**/src/lib.rs"]
+
+[[peer_classes]]
+class = "boundary"
+globs = ["src/main.rs", "src/bin/**", "**/src/main.rs", "**/src/bin/**"]

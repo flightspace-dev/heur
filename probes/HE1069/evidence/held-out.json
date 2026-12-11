@@ -1,0 +1,1109 @@
+{
+  "candidates": [
+    {
+      "column": 59,
+      "line": 140,
+      "owner": "from_fingerprint",
+      "path": "sembed-rs/src/embedder.rs",
+      "producer": "val . parse :: < usize > ()",
+      "shape": "ok"
+    },
+    {
+      "column": 24,
+      "line": 64,
+      "owner": "aggregate_run",
+      "path": "src/aggregate.rs",
+      "producer": "fs :: read (& path)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 44,
+      "line": 71,
+      "owner": "aggregate_run",
+      "path": "src/aggregate.rs",
+      "producer": "serde_json :: from_slice (& data)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 37,
+      "line": 89,
+      "owner": "test_context_ranges",
+      "path": "src/cfg.rs",
+      "producer": "syn :: parse_file (src)",
+      "shape": "ok"
+    },
+    {
+      "column": 22,
+      "line": 447,
+      "owner": "from_sources",
+      "path": "src/cfg.rs",
+      "producer": "syn :: parse_file (s)",
+      "shape": "ok"
+    },
+    {
+      "column": 18,
+      "line": 539,
+      "owner": "load_files",
+      "path": "src/cfg.rs",
+      "producer": "std :: fs :: read_to_string (& file . path)",
+      "shape": "ok"
+    },
+    {
+      "column": 51,
+      "line": 540,
+      "owner": "load_files",
+      "path": "src/cfg.rs",
+      "producer": "syn :: parse_file (& s)",
+      "shape": "ok"
+    },
+    {
+      "column": 17,
+      "line": 579,
+      "owner": "for_paths",
+      "path": "src/cfg.rs",
+      "producer": "std :: fs :: read_dir (dir)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 15,
+      "line": 298,
+      "owner": "run_orchestration",
+      "path": "src/cli.rs",
+      "producer": "Cli :: try_parse_from (argv)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 50,
+      "line": 543,
+      "owner": "scan",
+      "path": "src/cli.rs",
+      "producer": "std :: env :: current_dir ()",
+      "shape": "ok"
+    },
+    {
+      "column": 80,
+      "line": 763,
+      "owner": "resolve_and_export_thresholds",
+      "path": "src/cli.rs",
+      "producer": "std :: env :: var (k)",
+      "shape": "ok"
+    },
+    {
+      "column": 30,
+      "line": 1071,
+      "owner": "attach_triage",
+      "path": "src/cli.rs",
+      "producer": "std :: env :: var (k)",
+      "shape": "ok"
+    },
+    {
+      "column": 40,
+      "line": 1244,
+      "owner": "cargo_metadata_command",
+      "path": "src/cli.rs",
+      "producer": "metadata . current_dir (cwd) . output ()",
+      "shape": "ok"
+    },
+    {
+      "column": 9,
+      "line": 1459,
+      "owner": "collect_manifest_member_names",
+      "path": "src/cli.rs",
+      "producer": "std :: fs :: read_dir (& dir)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 1519,
+      "owner": "walk",
+      "path": "src/cli.rs",
+      "producer": "std :: fs :: read_dir (dir)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 13,
+      "line": 1523,
+      "owner": "walk",
+      "path": "src/cli.rs",
+      "producer": "entry . file_type ()",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 5,
+      "line": 1626,
+      "owner": "invalidate_classic_fingerprint_dir",
+      "path": "src/cli.rs",
+      "producer": "std :: fs :: read_dir (fingerprint_dir)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 5,
+      "line": 1649,
+      "owner": "invalidate_build_dir_fingerprints",
+      "path": "src/cli.rs",
+      "producer": "std :: fs :: read_dir (build_dir)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 13,
+      "line": 1663,
+      "owner": "invalidate_build_dir_fingerprints",
+      "path": "src/cli.rs",
+      "producer": "std :: fs :: read_dir (& entry_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 1704,
+      "owner": "walk",
+      "path": "src/cli.rs",
+      "producer": "std :: fs :: read_dir (dir)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 13,
+      "line": 1708,
+      "owner": "walk",
+      "path": "src/cli.rs",
+      "producer": "entry . file_type ()",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 50,
+      "line": 1797,
+      "owner": "run_and_aggregate",
+      "path": "src/cli.rs",
+      "producer": "std :: env :: current_dir ()",
+      "shape": "ok"
+    },
+    {
+      "column": 5,
+      "line": 2644,
+      "owner": "export_workspace_crates",
+      "path": "src/cli.rs",
+      "producer": "serde_json :: from_slice :: < serde_json :: Value > (& output . stdout)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 35,
+      "line": 149,
+      "owner": "command_text",
+      "path": "src/clippy.rs",
+      "producer": "command . output ()",
+      "shape": "ok"
+    },
+    {
+      "column": 52,
+      "line": 179,
+      "owner": "resolve",
+      "path": "src/collector.rs",
+      "producer": "source_map . span_to_snippet (span)",
+      "shape": "ok"
+    },
+    {
+      "column": 84,
+      "line": 371,
+      "owner": "target_kind_from_manifest",
+      "path": "src/collector.rs",
+      "producer": "std :: env :: current_dir ()",
+      "shape": "ok"
+    },
+    {
+      "column": 85,
+      "line": 372,
+      "owner": "target_kind_from_manifest",
+      "path": "src/collector.rs",
+      "producer": "std :: env :: current_dir ()",
+      "shape": "ok"
+    },
+    {
+      "column": 55,
+      "line": 373,
+      "owner": "target_kind_from_manifest",
+      "path": "src/collector.rs",
+      "producer": "source . strip_prefix (& manifest_dir)",
+      "shape": "ok"
+    },
+    {
+      "column": 51,
+      "line": 573,
+      "owner": "build_invocation_meta",
+      "path": "src/collector.rs",
+      "producer": "std :: env :: var (\"HEURISTIC_RUN_ID\")",
+      "shape": "ok"
+    },
+    {
+      "column": 54,
+      "line": 579,
+      "owner": "build_invocation_meta",
+      "path": "src/collector.rs",
+      "producer": "std :: env :: var (\"RUSTUP_TOOLCHAIN\")",
+      "shape": "ok"
+    },
+    {
+      "column": 5,
+      "line": 265,
+      "owner": "relative_to_manifest_dir",
+      "path": "src/hir/items.rs",
+      "producer": "norm_path . strip_prefix (& norm_manifest)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 271,
+      "owner": "relative_to_manifest_dir",
+      "path": "src/hir/items.rs",
+      "producer": "std :: env :: current_dir ()",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 283,
+      "owner": "relative_to_manifest_dir",
+      "path": "src/hir/items.rs",
+      "producer": "abs_path . strip_prefix (& abs_manifest)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 17,
+      "line": 299,
+      "owner": "relative_to_manifest_dir",
+      "path": "src/hir/items.rs",
+      "producer": "norm_path . strip_prefix (dir)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 5,
+      "line": 341,
+      "owner": "manifest_declares_test_target",
+      "path": "src/hir/items.rs",
+      "producer": "std :: fs :: read_to_string (manifest_path)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 5,
+      "line": 344,
+      "owner": "manifest_declares_test_target",
+      "path": "src/hir/items.rs",
+      "producer": "toml :: from_str :: < toml :: Value > (& text)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 13,
+      "line": 30,
+      "owner": "hook_for",
+      "path": "src/hir/startup.rs",
+      "producer": "syn :: parse_file (src)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 18,
+      "line": 100,
+      "owner": "hook_meta",
+      "path": "src/hir/startup.rs",
+      "producer": "list . parse_args_with (syn :: punctuated :: Punctuated :: < syn :: Meta , syn :: Token ! [,] > :: parse_terminated ,)",
+      "shape": "ok"
+    },
+    {
+      "column": 18,
+      "line": 112,
+      "owner": "hook_meta",
+      "path": "src/hir/startup.rs",
+      "producer": "list . parse_args :: < syn :: Meta > ()",
+      "shape": "ok"
+    },
+    {
+      "column": 63,
+      "line": 171,
+      "owner": "export",
+      "path": "src/lint_config.rs",
+      "producer": "std :: env :: var (key)",
+      "shape": "ok"
+    },
+    {
+      "column": 30,
+      "line": 214,
+      "owner": "read_env_list",
+      "path": "src/lint_config.rs",
+      "producer": "std :: env :: var (k)",
+      "shape": "ok"
+    },
+    {
+      "column": 5,
+      "line": 232,
+      "owner": "read_env_list_with",
+      "path": "src/lint_config.rs",
+      "producer": "parse_env_list (key , & value)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 10,
+      "line": 304,
+      "owner": "snapshot",
+      "path": "src/lint_config.rs",
+      "producer": "std :: env :: var (ORIGINS_ENV)",
+      "shape": "ok"
+    },
+    {
+      "column": 52,
+      "line": 305,
+      "owner": "snapshot",
+      "path": "src/lint_config.rs",
+      "producer": "serde_json :: from_str (& raw)",
+      "shape": "ok"
+    },
+    {
+      "column": 56,
+      "line": 307,
+      "owner": "snapshot",
+      "path": "src/lint_config.rs",
+      "producer": "std :: env :: var (key)",
+      "shape": "ok"
+    },
+    {
+      "column": 39,
+      "line": 334,
+      "owner": "snapshot_with",
+      "path": "src/lint_config.rs",
+      "producer": "parsed",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 13,
+      "line": 276,
+      "owner": "check_crate_post",
+      "path": "src/lints/abstraction_without_generality.rs",
+      "producer": "syn :: parse_file (src)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 129,
+      "owner": "threshold",
+      "path": "src/lints/deep_nesting.rs",
+      "producer": "std :: env :: var (\"HEUR_NESTING_THRESHOLD\")",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 132,
+      "owner": "threshold",
+      "path": "src/lints/deep_nesting.rs",
+      "producer": "raw . parse :: < usize > ()",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 86,
+      "owner": "durability_module_hints",
+      "path": "src/lints/durability_drain_before_commit.rs",
+      "producer": "std :: env :: var (HEUR_DURABILITY_HINTS_ENV)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 31,
+      "owner": "threshold",
+      "path": "src/lints/file_loc_warn.rs",
+      "producer": "std :: env :: var (\"HEUR_FILE_LOC_THRESHOLD\")",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 34,
+      "owner": "threshold",
+      "path": "src/lints/file_loc_warn.rs",
+      "producer": "raw . parse :: < usize > ()",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 26,
+      "owner": "threshold",
+      "path": "src/lints/fn_loc_warn.rs",
+      "producer": "std :: env :: var (\"HEUR_FN_LOC_THRESHOLD\")",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 29,
+      "owner": "threshold",
+      "path": "src/lints/fn_loc_warn.rs",
+      "producer": "raw . parse :: < usize > ()",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 83,
+      "owner": "check_fn",
+      "path": "src/lints/fn_loc_warn.rs",
+      "producer": "source_map . span_to_snippet (body_span)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 13,
+      "line": 128,
+      "owner": "check_fn",
+      "path": "src/lints/unwrap_in_result.rs",
+      "producer": "source_map . span_to_snippet (method_span)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 13,
+      "line": 134,
+      "owner": "check_fn",
+      "path": "src/lints/unwrap_in_result.rs",
+      "producer": "source_map . span_to_snippet (span)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 200,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/allocation_intensity.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 201,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/allocation_intensity.rs",
+      "producer": "analyze_source_with_config (rel_path , & content , config)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 148,
+      "owner": "missing_configured_lints",
+      "path": "src/metrics/assurance/api_hygiene.rs",
+      "producer": "serde_json :: from_str :: < Record > (line)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 5,
+      "line": 211,
+      "owner": "parse_raw_diagnostics",
+      "path": "src/metrics/assurance/api_hygiene.rs",
+      "producer": "source_root . canonicalize ()",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 269,
+      "owner": "parse_raw_diagnostics",
+      "path": "src/metrics/assurance/api_hygiene.rs",
+      "producer": "full_path . canonicalize ()",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 272,
+      "owner": "parse_raw_diagnostics",
+      "path": "src/metrics/assurance/api_hygiene.rs",
+      "producer": "full_path . strip_prefix (& source_root)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 284,
+      "owner": "analyze_paths",
+      "path": "src/metrics/assurance/call_graph_recursion.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 285,
+      "owner": "analyze_paths",
+      "path": "src/metrics/assurance/call_graph_recursion.rs",
+      "producer": "analyze_source (rel_path , & content)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 227,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/contract_density.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 228,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/contract_density.rs",
+      "producer": "analyze_source_with_config (rel_path , & content , config)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 272,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/error_swallowing.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 273,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/error_swallowing.rs",
+      "producer": "syn :: parse_file (& content)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 5,
+      "line": 387,
+      "owner": "parse_lazy_static_tokens",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "syn :: parse2 :: < LazyStaticBlock > (tokens . clone ())",
+      "shape": "if_ok"
+    },
+    {
+      "column": 5,
+      "line": 421,
+      "owner": "parse_thread_local_tokens",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "syn :: parse2 :: < ThreadLocalBlock > (tokens . clone ())",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 547,
+      "owner": "new",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "globset :: GlobBuilder :: new (& pat) . literal_separator (true) . build ()",
+      "shape": "if_ok"
+    },
+    {
+      "column": 38,
+      "line": 572,
+      "owner": "rel",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "dir . strip_prefix (& self . root)",
+      "shape": "ok"
+    },
+    {
+      "column": 13,
+      "line": 918,
+      "owner": "discover_targets",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "std :: fs :: read_dir (& src_bin_dir)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 17,
+      "line": 988,
+      "owner": "discover_targets",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "std :: fs :: read_dir (& sub_dir)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 23,
+      "line": 1071,
+      "owner": "walk",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "std :: fs :: read_to_string (current_file)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 24,
+      "line": 1075,
+      "owner": "walk",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "syn :: parse_file (& content)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 13,
+      "line": 2665,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "std :: fs :: read_to_string (& a . file_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 17,
+      "line": 2666,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "syn :: parse_file (& content)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 2794,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 2795,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/global_state.rs",
+      "producer": "syn :: parse_file (& content)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 327,
+      "owner": "missing_guard_hazard_lints",
+      "path": "src/metrics/assurance/guard_hazards.rs",
+      "producer": "serde_json :: from_str :: < RawRecord > (line)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 661,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/guard_hazards.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 662,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/guard_hazards.rs",
+      "producer": "scan_suppressions_in_source (rel_path , & content)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 676,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/guard_hazards.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 17,
+      "line": 677,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/guard_hazards.rs",
+      "producer": "scan_suppressions_in_source (& f . path , & content)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 186,
+      "owner": "analyze_paths",
+      "path": "src/metrics/assurance/loop_boundedness.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 187,
+      "owner": "analyze_paths",
+      "path": "src/metrics/assurance/loop_boundedness.rs",
+      "producer": "analyze_source (rel_path , & content)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 9,
+      "line": 892,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/macro_opacity.rs",
+      "producer": "std :: fs :: read_to_string (& full_path)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 893,
+      "owner": "analyze_paths_with_config",
+      "path": "src/metrics/assurance/macro_opacity.rs",
+      "producer": "syn :: parse_file (& content)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 13,
+      "line": 1296,
+      "owner": "record_macro",
+      "path": "src/metrics/assurance/macro_opacity.rs",
+      "producer": "syn :: parse2 :: < syn :: Macro > (tokens)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 5,
+      "line": 444,
+      "owner": "lib_crate_name",
+      "path": "src/metrics/assurance/macro_resolution.rs",
+      "producer": "parse_manifest_table (& candidate)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 5,
+      "line": 220,
+      "owner": "paths_refer_to_same_file",
+      "path": "src/metrics/audit.rs",
+      "producer": "std :: env :: current_dir ()",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 10,
+      "line": 92,
+      "owner": "is_shallow_repository",
+      "path": "src/metrics/churn.rs",
+      "producer": "Command :: new (\"git\") . current_dir (repo_root) . args ([\"rev-parse\" , \"--is-shallow-repository\"]) . output ()",
+      "shape": "ok"
+    },
+    {
+      "column": 41,
+      "line": 232,
+      "owner": "merge_log",
+      "path": "src/metrics/churn.rs",
+      "producer": "s . parse ()",
+      "shape": "ok"
+    },
+    {
+      "column": 64,
+      "line": 263,
+      "owner": "merge_log",
+      "path": "src/metrics/churn.rs",
+      "producer": "s . parse :: < u32 > ()",
+      "shape": "ok"
+    },
+    {
+      "column": 66,
+      "line": 264,
+      "owner": "merge_log",
+      "path": "src/metrics/churn.rs",
+      "producer": "s . parse :: < u32 > ()",
+      "shape": "ok"
+    },
+    {
+      "column": 18,
+      "line": 85,
+      "owner": "is_filtered_source_path",
+      "path": "src/metrics/collect.rs",
+      "producer": "std :: process :: Command :: new (\"rustc\") . args ([\"--print\" , \"sysroot\"]) . output ()",
+      "shape": "ok"
+    },
+    {
+      "column": 69,
+      "line": 87,
+      "owner": "is_filtered_source_path",
+      "path": "src/metrics/collect.rs",
+      "producer": "String :: from_utf8 (output . stdout)",
+      "shape": "ok"
+    },
+    {
+      "column": 60,
+      "line": 109,
+      "owner": "check_attribute",
+      "path": "src/metrics/density.rs",
+      "producer": "source_map . span_to_snippet (span)",
+      "shape": "ok"
+    },
+    {
+      "column": 22,
+      "line": 225,
+      "owner": "collect_corpus",
+      "path": "src/metrics/semantic/corpus.rs",
+      "producer": "std :: fs :: read_to_string (& absolute)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 5,
+      "line": 292,
+      "owner": "walk_recursive",
+      "path": "src/metrics/semantic/corpus.rs",
+      "producer": "std :: fs :: canonicalize (dir)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 19,
+      "line": 297,
+      "owner": "walk_recursive",
+      "path": "src/metrics/semantic/corpus.rs",
+      "producer": "std :: fs :: read_dir (dir)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 24,
+      "line": 308,
+      "owner": "walk_recursive",
+      "path": "src/metrics/semantic/corpus.rs",
+      "producer": "std :: fs :: metadata (& path)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 5,
+      "line": 334,
+      "owner": "display_path_for",
+      "path": "src/metrics/semantic/corpus.rs",
+      "producer": "absolute . strip_prefix (root)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 39,
+      "line": 179,
+      "owner": "run_with_provider",
+      "path": "src/metrics/semantic/embeddings/runtime.rs",
+      "producer": "build_embedder (cfg , & api_key)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 20,
+      "line": 199,
+      "owner": "run_with_provider",
+      "path": "src/metrics/semantic/embeddings/runtime.rs",
+      "producer": "open_sqlite_index (p)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 23,
+      "line": 242,
+      "owner": "run_with_provider",
+      "path": "src/metrics/semantic/embeddings/runtime.rs",
+      "producer": "embedder . embed (& texts)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 35,
+      "line": 1611,
+      "owner": "concrete_category_for_unit_id",
+      "path": "src/metrics/semantic/mod.rs",
+      "producer": "start . parse ()",
+      "shape": "ok"
+    },
+    {
+      "column": 31,
+      "line": 1612,
+      "owner": "concrete_category_for_unit_id",
+      "path": "src/metrics/semantic/mod.rs",
+      "producer": "end . parse ()",
+      "shape": "ok"
+    },
+    {
+      "column": 5,
+      "line": 196,
+      "owner": "scan_source_with_options",
+      "path": "src/metrics/semantic/parameter_mixup.rs",
+      "producer": "syn :: parse_file (source)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 65,
+      "owner": "scan_with_options",
+      "path": "src/metrics/semantic/stringly_typed.rs",
+      "producer": "syn :: parse_file (source)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 21,
+      "line": 281,
+      "owner": "from_toml",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (& format ! (\"**/{pat}\"))",
+      "shape": "if_ok"
+    },
+    {
+      "column": 21,
+      "line": 285,
+      "owner": "from_toml",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (stripped)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 25,
+      "line": 301,
+      "owner": "from_toml",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (& format ! (\"**/{pat}\"))",
+      "shape": "if_ok"
+    },
+    {
+      "column": 25,
+      "line": 305,
+      "owner": "from_toml",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (stripped)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 17,
+      "line": 349,
+      "owner": "automated_defaults",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (g)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 21,
+      "line": 353,
+      "owner": "automated_defaults",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (& format ! (\"**/{g}\"))",
+      "shape": "if_ok"
+    },
+    {
+      "column": 21,
+      "line": 357,
+      "owner": "automated_defaults",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (stripped)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 49,
+      "line": 362,
+      "owner": "automated_defaults",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "builder . build ()",
+      "shape": "ok"
+    },
+    {
+      "column": 21,
+      "line": 369,
+      "owner": "automated_defaults",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (g)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 25,
+      "line": 373,
+      "owner": "automated_defaults",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (& format ! (\"**/{g}\"))",
+      "shape": "if_ok"
+    },
+    {
+      "column": 25,
+      "line": 377,
+      "owner": "automated_defaults",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (stripped)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 37,
+      "line": 382,
+      "owner": "automated_defaults",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "ex_builder . build ()",
+      "shape": "ok"
+    },
+    {
+      "column": 9,
+      "line": 1055,
+      "owner": "matches_disallowed_import",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "Glob :: new (pat_clean)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 5,
+      "line": 1084,
+      "owner": "extract_source_references",
+      "path": "src/metrics/semantic/structural.rs",
+      "producer": "syn :: parse_file (source)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 39,
+      "line": 508,
+      "owner": "parse_cfg_predicate",
+      "path": "src/metrics/semantic/taxonomy.rs",
+      "producer": "std :: str :: from_utf8 (name)",
+      "shape": "ok"
+    },
+    {
+      "column": 39,
+      "line": 516,
+      "owner": "parse_cfg_predicate",
+      "path": "src/metrics/semantic/taxonomy.rs",
+      "producer": "std :: str :: from_utf8 (name)",
+      "shape": "ok"
+    },
+    {
+      "column": 35,
+      "line": 542,
+      "owner": "parse_cfg_predicate",
+      "path": "src/metrics/semantic/taxonomy.rs",
+      "producer": "std :: str :: from_utf8 (name)",
+      "shape": "ok"
+    },
+    {
+      "column": 19,
+      "line": 82,
+      "owner": "collect_units",
+      "path": "src/metrics/semantic/units.rs",
+      "producer": "std :: fs :: read_to_string (Path :: new (path))",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 5,
+      "line": 195,
+      "owner": "match_arm_tokens",
+      "path": "src/metrics/semantic/units.rs",
+      "producer": "syn :: parse_str :: < syn :: Block > (body)",
+      "shape": "if_ok"
+    },
+    {
+      "column": 54,
+      "line": 350,
+      "owner": "read_identifier",
+      "path": "src/metrics/semantic/units.rs",
+      "producer": "std :: str :: from_utf8 (& bytes [start .. j])",
+      "shape": "ok"
+    },
+    {
+      "column": 14,
+      "line": 131,
+      "owner": "check_fn",
+      "path": "src/metrics/shape.rs",
+      "producer": "source_map . span_to_snippet (body_span)",
+      "shape": "ok"
+    },
+    {
+      "column": 9,
+      "line": 278,
+      "owner": "resolve_one",
+      "path": "src/metrics/thresholds.rs",
+      "producer": "raw . parse :: < u32 > ()",
+      "shape": "if_ok"
+    },
+    {
+      "column": 20,
+      "line": 235,
+      "owner": "collect_for_paths",
+      "path": "src/metrics/triage/ceremony.rs",
+      "producer": "std :: fs :: read_to_string (Path :: new (path))",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 9,
+      "line": 450,
+      "owner": "collect_for_paths",
+      "path": "src/metrics/triage/comments.rs",
+      "producer": "std :: fs :: read_to_string (path)",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 20,
+      "line": 229,
+      "owner": "collect_for_paths",
+      "path": "src/metrics/triage/invariants.rs",
+      "producer": "std :: fs :: read_to_string (Path :: new (path))",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 14,
+      "line": 395,
+      "owner": "char_literal_end",
+      "path": "src/metrics/triage/token_match.rs",
+      "producer": "std :: str :: from_utf8 (& bytes [next ..])",
+      "shape": "ok"
+    }
+  ],
+  "parsed_files": 122
+}

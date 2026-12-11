@@ -1,0 +1,7 @@
+[package]
+name = "flume"
+version = "0.11.0"
+edition = "2021"
+
+[lib]
+path = "lib.rs"

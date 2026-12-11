@@ -1,0 +1,10 @@
+[package]
+name = "identity_same_name_targets"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+path = "src/core.rs"
+
+[workspace]

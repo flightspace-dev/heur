@@ -1,0 +1,6 @@
+[package]
+name = "semantic_modes_fixture"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]

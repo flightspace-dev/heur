@@ -1,0 +1,13 @@
+[package]
+name = "heur_unbounded_channel_fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+tokio = { version = "1", features = ["sync"] }
+crossbeam-channel = "0.5"
+futures = "0.3"
+flume = { path = "flume_stub" }

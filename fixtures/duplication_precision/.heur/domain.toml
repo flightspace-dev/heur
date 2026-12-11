@@ -1,0 +1,14 @@
+schema_version = 2
+
+[[peer_classes]]
+class = "authority"
+globs = ["src/authority.rs"]
+
+[[peer_classes]]
+class = "adapter"
+globs = ["src/adapter.rs"]
+
+# Consumers own framework vocabulary; these are fixture-only choices.
+[[duplication_filters]]
+glob = "src/render.rs"
+terms = ["styled", "span", "frame", "rect", "block", "border", "paragraph"]

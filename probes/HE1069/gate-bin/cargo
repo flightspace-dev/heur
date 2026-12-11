@@ -1,0 +1,5 @@
+#!/bin/sh
+# Preserve every fixture's lint/cfg flags while requiring single-threaded rustc.
+unset CARGO_ENCODED_RUSTFLAGS
+export RUSTFLAGS="${RUSTFLAGS:-} -Zthreads=1"
+exec "$HE1069_REAL_CARGO" "$@"

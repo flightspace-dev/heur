@@ -1,0 +1,139 @@
+id	path	line	column	owner	shape	producer	grade	reason
+1	sembed-rs/src/embedder.rs	140	59	from_fingerprint	ok	val . parse :: < usize > ()	FP	optional fingerprint dimension parsing has no fallible store or I/O producer
+2	src/aggregate.rs	64	24	aggregate_run	match_ok_fallback	fs :: read (& path)	FP	unreadable_artifacts records the failure for incomplete-coverage rejection
+3	src/aggregate.rs	71	44	aggregate_run	match_ok_fallback	serde_json :: from_slice (& data)	FP	unreadable_artifacts records malformed artifacts for incomplete-coverage rejection
+4	src/cfg.rs	89	37	test_context_ranges	ok	syn :: parse_file (src)	FP	in-memory syntax recognition has no fallible store or I/O producer
+5	src/cfg.rs	447	22	from_sources	ok	syn :: parse_file (s)	FP	in-memory source indexing has no fallible store or I/O producer
+6	src/cfg.rs	539	18	load_files	ok	std :: fs :: read_to_string (& file . path)	TP	a file read fault takes the same skip-module path as an unavailable AST
+7	src/cfg.rs	540	51	load_files	ok	syn :: parse_file (& s)	TP	decoding a file read above fails into the skip-module path
+8	src/cfg.rs	579	17	for_paths	if_ok	std :: fs :: read_dir (dir)	TP	a directory read fault silently removes ancestor source candidates
+9	src/cli.rs	298	15	run_orchestration	match_ok_fallback	Cli :: try_parse_from (argv)	FP	clap prints the error and returns its exit status
+10	src/cli.rs	543	50	scan	ok	std :: env :: current_dir ()	FP	optional invocation-directory metadata becomes unknown rather than a record lookup miss
+11	src/cli.rs	763	80	resolve_and_export_thresholds	ok	std :: env :: var (k)	FP	optional environment overrides legitimately use absence for built-in defaults
+12	src/cli.rs	1071	30	attach_triage	ok	std :: env :: var (k)	FP	optional provider credentials use an environment lookup rather than a store lookup
+13	src/cli.rs	1244	40	cargo_metadata_command	ok	metadata . current_dir (cwd) . output ()	TP	a cargo-metadata spawn fault becomes no workspace or dependency lookup result
+14	src/cli.rs	1459	9	collect_manifest_member_names	let_ok_else	std :: fs :: read_dir (& dir)	TP	a directory read fault silently removes discovered target names
+15	src/cli.rs	1519	9	walk	let_ok_else	std :: fs :: read_dir (dir)	TP	a directory read fault silently removes discovered workspace member names
+16	src/cli.rs	1523	13	walk	let_ok_else	entry . file_type ()	TP	a metadata fault silently removes a possible workspace member
+17	src/cli.rs	1626	5	invalidate_classic_fingerprint_dir	let_ok_else	std :: fs :: read_dir (fingerprint_dir)	TP	a fingerprint-directory read fault takes the same no-entry path as missing cache data
+18	src/cli.rs	1649	5	invalidate_build_dir_fingerprints	let_ok_else	std :: fs :: read_dir (build_dir)	TP	a build-directory read fault takes the same no-entry path as missing cache data
+19	src/cli.rs	1663	13	invalidate_build_dir_fingerprints	if_ok	std :: fs :: read_dir (& entry_path)	TP	a hash-directory read fault takes the same no-entry path as missing cache data
+20	src/cli.rs	1704	9	walk	let_ok_else	std :: fs :: read_dir (dir)	TP	a directory read fault silently hides fingerprint directories
+21	src/cli.rs	1708	13	walk	let_ok_else	entry . file_type ()	TP	a metadata fault silently hides a possible fingerprint subtree
+22	src/cli.rs	1797	50	run_and_aggregate	ok	std :: env :: current_dir ()	FP	optional invocation-directory metadata becomes unknown rather than a record lookup miss
+23	src/cli.rs	2644	5	export_workspace_crates	let_ok_else	serde_json :: from_slice :: < serde_json :: Value > (& output . stdout)	TP	decoding successful cargo-metadata output fails into no exported workspace crates
+24	src/clippy.rs	149	35	command_text	ok	command . output ()	FP	optional version or git provenance becomes unknown rather than a record lookup miss
+25	src/collector.rs	179	52	resolve	ok	source_map . span_to_snippet (span)	FP	optional rustc source snippets are supplementary finding metadata
+26	src/collector.rs	371	84	target_kind_from_manifest	ok	std :: env :: current_dir ()	FP	target-kind inference falls back to other evidence when cwd is unknown
+27	src/collector.rs	372	85	target_kind_from_manifest	ok	std :: env :: current_dir ()	FP	target-kind inference falls back to other evidence when cwd is unknown
+28	src/collector.rs	373	55	target_kind_from_manifest	ok	source . strip_prefix (& manifest_dir)	FP	lexical path containment failure is an ordinary non-membership result
+29	src/collector.rs	573	51	build_invocation_meta	ok	"std :: env :: var (""HEURISTIC_RUN_ID"")"	FP	the run identifier is explicitly optional environment metadata
+30	src/collector.rs	579	54	build_invocation_meta	ok	"std :: env :: var (""RUSTUP_TOOLCHAIN"")"	FP	the toolchain label is explicitly optional environment metadata
+31	src/hir/items.rs	265	5	relative_to_manifest_dir	if_ok	norm_path . strip_prefix (& norm_manifest)	FP	lexical path containment is a normal membership test without I/O
+32	src/hir/items.rs	271	9	relative_to_manifest_dir	if_ok	std :: env :: current_dir ()	FP	unknown cwd leaves alternative relative-path evidence available
+33	src/hir/items.rs	283	13	relative_to_manifest_dir	if_ok	abs_path . strip_prefix (& abs_manifest)	FP	lexical path containment is a normal membership test without I/O
+34	src/hir/items.rs	299	17	relative_to_manifest_dir	if_ok	norm_path . strip_prefix (dir)	FP	lexical path containment is a normal membership test without I/O
+35	src/hir/items.rs	341	5	manifest_declares_test_target	let_ok_else	std :: fs :: read_to_string (manifest_path)	TP	a manifest read fault becomes false for explicit test-target membership
+36	src/hir/items.rs	344	5	manifest_declares_test_target	let_ok_else	toml :: from_str :: < toml :: Value > (& text)	TP	malformed manifest data becomes false for explicit test-target membership
+37	src/hir/startup.rs	30	13	hook_for	let_ok_else	syn :: parse_file (src)	FP	in-memory source syntax recognition has no fallible store or I/O producer
+38	src/hir/startup.rs	100	18	hook_meta	ok	list . parse_args_with (syn :: punctuated :: Punctuated :: < syn :: Meta , syn :: Token ! [,] > :: parse_terminated ,)	FP	in-memory attribute syntax recognition has no fallible store or I/O producer
+39	src/hir/startup.rs	112	18	hook_meta	ok	list . parse_args :: < syn :: Meta > ()	FP	in-memory attribute syntax recognition has no fallible store or I/O producer
+40	src/lint_config.rs	171	63	export	ok	std :: env :: var (key)	FP	optional environment overrides legitimately use absence for configuration precedence
+41	src/lint_config.rs	214	30	read_env_list	ok	std :: env :: var (k)	FP	optional environment overrides legitimately use absence for configuration precedence
+42	src/lint_config.rs	232	5	read_env_list_with	match_ok_fallback	parse_env_list (key , & value)	FP	the on_err callback observes the parse error
+43	src/lint_config.rs	304	10	snapshot	ok	std :: env :: var (ORIGINS_ENV)	FP	optional internal provenance metadata has a documented default representation
+44	src/lint_config.rs	305	52	snapshot	ok	serde_json :: from_str (& raw)	FP	optional internal provenance decoding is not a store lookup
+45	src/lint_config.rs	307	56	snapshot	ok	std :: env :: var (key)	FP	optional environment overrides legitimately use absence for configuration precedence
+46	src/lint_config.rs	334	39	snapshot_with	match_ok_fallback	parsed	FP	result.errors preserves the invalid configuration and its reason
+47	src/lints/abstraction_without_generality.rs	276	13	check_crate_post	if_ok	syn :: parse_file (src)	FP	in-memory compiler-source indexing has no fallible store or I/O producer
+48	src/lints/deep_nesting.rs	129	9	threshold	let_ok_else	"std :: env :: var (""HEUR_NESTING_THRESHOLD"")"	FP	the optional environment threshold has a built-in default
+49	src/lints/deep_nesting.rs	132	9	threshold	if_ok	raw . parse :: < usize > ()	FP	an invalid threshold is diagnosed after the success-only branch
+50	src/lints/durability_drain_before_commit.rs	86	9	durability_module_hints	if_ok	std :: env :: var (HEUR_DURABILITY_HINTS_ENV)	FP	the optional environment hint list has built-in defaults
+51	src/lints/file_loc_warn.rs	31	9	threshold	let_ok_else	"std :: env :: var (""HEUR_FILE_LOC_THRESHOLD"")"	FP	the optional environment threshold has a built-in default
+52	src/lints/file_loc_warn.rs	34	9	threshold	if_ok	raw . parse :: < usize > ()	FP	an invalid threshold is diagnosed after the success-only branch
+53	src/lints/fn_loc_warn.rs	26	9	threshold	let_ok_else	"std :: env :: var (""HEUR_FN_LOC_THRESHOLD"")"	FP	the optional environment threshold has a built-in default
+54	src/lints/fn_loc_warn.rs	29	9	threshold	if_ok	raw . parse :: < usize > ()	FP	an invalid threshold is diagnosed after the success-only branch
+55	src/lints/fn_loc_warn.rs	83	9	check_fn	let_ok_else	source_map . span_to_snippet (body_span)	FP	unavailable compiler source text prevents an observational size measurement
+56	src/lints/unwrap_in_result.rs	128	13	check_fn	let_ok_else	source_map . span_to_snippet (method_span)	FP	unavailable compiler source text prevents a provenance-confirmed lint emission
+57	src/lints/unwrap_in_result.rs	134	13	check_fn	let_ok_else	source_map . span_to_snippet (span)	FP	unavailable compiler source text prevents a provenance-confirmed lint emission
+58	src/metrics/assurance/allocation_intensity.rs	200	9	analyze_paths_with_config	if_ok	std :: fs :: read_to_string (& full_path)	TP	a source read fault silently removes allocation observations
+59	src/metrics/assurance/allocation_intensity.rs	201	13	analyze_paths_with_config	if_ok	analyze_source_with_config (rel_path , & content , config)	TP	decoding the source read above silently removes allocation observations
+60	src/metrics/assurance/api_hygiene.rs	148	9	missing_configured_lints	let_ok_else	serde_json :: from_str :: < Record > (line)	FP	unseen compiler lint names remain explicitly missing in the coverage result
+61	src/metrics/assurance/api_hygiene.rs	211	5	parse_raw_diagnostics	let_ok_else	source_root . canonicalize ()	TP	a source-root canonicalization fault returns empty diagnostics without a warning
+62	src/metrics/assurance/api_hygiene.rs	269	9	parse_raw_diagnostics	let_ok_else	full_path . canonicalize ()	TP	a diagnostic-path canonicalization fault silently drops its finding
+63	src/metrics/assurance/api_hygiene.rs	272	9	parse_raw_diagnostics	let_ok_else	full_path . strip_prefix (& source_root)	FP	out-of-root diagnostics are deliberately excluded by a lexical membership test
+64	src/metrics/assurance/call_graph_recursion.rs	284	9	analyze_paths	if_ok	std :: fs :: read_to_string (& full_path)	TP	a source read fault silently removes recursion observations
+65	src/metrics/assurance/call_graph_recursion.rs	285	13	analyze_paths	if_ok	analyze_source (rel_path , & content)	TP	decoding the source read above silently removes recursion observations
+66	src/metrics/assurance/contract_density.rs	227	9	analyze_paths_with_config	if_ok	std :: fs :: read_to_string (& full_path)	TP	a source read fault silently removes contract observations
+67	src/metrics/assurance/contract_density.rs	228	13	analyze_paths_with_config	if_ok	analyze_source_with_config (rel_path , & content , config)	TP	decoding the source read above silently removes contract observations
+68	src/metrics/assurance/error_swallowing.rs	272	9	analyze_paths_with_config	if_ok	std :: fs :: read_to_string (& full_path)	TP	a source read fault silently removes error-handling observations
+69	src/metrics/assurance/error_swallowing.rs	273	13	analyze_paths_with_config	if_ok	syn :: parse_file (& content)	TP	decoding the source read above silently removes error-handling observations
+70	src/metrics/assurance/global_state.rs	387	5	parse_lazy_static_tokens	if_ok	syn :: parse2 :: < LazyStaticBlock > (tokens . clone ())	FP	in-memory macro syntax recognition has no fallible store or I/O producer
+71	src/metrics/assurance/global_state.rs	421	5	parse_thread_local_tokens	if_ok	syn :: parse2 :: < ThreadLocalBlock > (tokens . clone ())	FP	in-memory macro syntax recognition has no fallible store or I/O producer
+72	src/metrics/assurance/global_state.rs	547	13	new	if_ok	globset :: GlobBuilder :: new (& pat) . literal_separator (true) . build ()	FP	glob construction has no fallible store or I/O producer
+73	src/metrics/assurance/global_state.rs	572	38	rel	ok	dir . strip_prefix (& self . root)	FP	lexical path containment failure is an ordinary non-membership result
+74	src/metrics/assurance/global_state.rs	918	13	discover_targets	if_ok	std :: fs :: read_dir (& src_bin_dir)	TP	a directory read fault silently removes automatic binary targets
+75	src/metrics/assurance/global_state.rs	988	17	discover_targets	if_ok	std :: fs :: read_dir (& sub_dir)	TP	a directory read fault silently removes automatic auxiliary targets
+76	src/metrics/assurance/global_state.rs	1071	23	walk	match_ok_fallback	std :: fs :: read_to_string (current_file)	TP	a module file read fault silently removes its declarations and descendants
+77	src/metrics/assurance/global_state.rs	1075	24	walk	match_ok_fallback	syn :: parse_file (& content)	TP	decoding the module file above silently removes its declarations and descendants
+78	src/metrics/assurance/global_state.rs	2665	13	analyze_paths_with_config	if_ok	std :: fs :: read_to_string (& a . file_path)	TP	a target source read fault silently removes global-state observations
+79	src/metrics/assurance/global_state.rs	2666	17	analyze_paths_with_config	if_ok	syn :: parse_file (& content)	TP	decoding the target source above silently removes global-state observations
+80	src/metrics/assurance/global_state.rs	2794	9	analyze_paths_with_config	if_ok	std :: fs :: read_to_string (& full_path)	TP	an orphan source read fault silently removes global-state observations
+81	src/metrics/assurance/global_state.rs	2795	13	analyze_paths_with_config	if_ok	syn :: parse_file (& content)	TP	decoding the orphan source above silently removes global-state observations
+82	src/metrics/assurance/guard_hazards.rs	327	9	missing_guard_hazard_lints	let_ok_else	serde_json :: from_str :: < RawRecord > (line)	FP	unseen compiler lint names remain explicitly missing in the coverage result
+83	src/metrics/assurance/guard_hazards.rs	661	9	analyze_paths_with_config	if_ok	std :: fs :: read_to_string (& full_path)	TP	a source read fault becomes no suppressions for that file
+84	src/metrics/assurance/guard_hazards.rs	662	13	analyze_paths_with_config	if_ok	scan_suppressions_in_source (rel_path , & content)	TP	decoding the source read above becomes no suppressions for that file
+85	src/metrics/assurance/guard_hazards.rs	676	13	analyze_paths_with_config	if_ok	std :: fs :: read_to_string (& full_path)	TP	a finding-source read fault becomes no suppressions for that finding
+86	src/metrics/assurance/guard_hazards.rs	677	17	analyze_paths_with_config	if_ok	scan_suppressions_in_source (& f . path , & content)	TP	decoding the finding source above becomes no suppressions for that finding
+87	src/metrics/assurance/loop_boundedness.rs	186	9	analyze_paths	if_ok	std :: fs :: read_to_string (& full_path)	TP	a source read fault silently removes loop observations
+88	src/metrics/assurance/loop_boundedness.rs	187	13	analyze_paths	if_ok	analyze_source (rel_path , & content)	TP	decoding the source read above silently removes loop observations
+89	src/metrics/assurance/macro_opacity.rs	892	9	analyze_paths_with_config	if_ok	std :: fs :: read_to_string (& full_path)	TP	a source read fault silently removes macro-opacity observations
+90	src/metrics/assurance/macro_opacity.rs	893	13	analyze_paths_with_config	if_ok	syn :: parse_file (& content)	TP	decoding the source read above silently removes macro-opacity observations
+91	src/metrics/assurance/macro_opacity.rs	1296	13	record_macro	if_ok	syn :: parse2 :: < syn :: Macro > (tokens)	FP	in-memory nested-macro recognition has no fallible store or I/O producer
+92	src/metrics/assurance/macro_resolution.rs	444	5	lib_crate_name	let_ok_else	parse_manifest_table (& candidate)	FP	parse_manifest_table logs the read or parse failure before returning Err
+93	src/metrics/audit.rs	220	5	paths_refer_to_same_file	let_ok_else	std :: env :: current_dir ()	FP	unknown path identity returns a conservative comparison result rather than absent data
+94	src/metrics/churn.rs	92	10	is_shallow_repository	ok	"Command :: new (""git"") . current_dir (repo_root) . args ([""rev-parse"" , ""--is-shallow-repository""]) . output ()"	FP	git failure is checked separately when constructing the churn caveat
+95	src/metrics/churn.rs	232	41	merge_log	ok	s . parse ()	FP	commit timestamp parsing uses a fallback value rather than a not-found branch
+96	src/metrics/churn.rs	263	64	merge_log	ok	s . parse :: < u32 > ()	FP	binary numstat additions use the expected nonnumeric dash representation
+97	src/metrics/churn.rs	264	66	merge_log	ok	s . parse :: < u32 > ()	FP	binary numstat deletions use the expected nonnumeric dash representation
+98	src/metrics/collect.rs	85	18	is_filtered_source_path	ok	"std :: process :: Command :: new (""rustc"") . args ([""--print"" , ""sysroot""]) . output ()"	FP	optional sysroot filtering metadata does not represent a missing store record
+99	src/metrics/collect.rs	87	69	is_filtered_source_path	ok	String :: from_utf8 (output . stdout)	FP	optional sysroot decoding does not represent a missing store record
+100	src/metrics/density.rs	109	60	check_attribute	ok	source_map . span_to_snippet (span)	FP	optional compiler source text is used to classify attributes rather than query records
+101	src/metrics/semantic/corpus.rs	225	22	collect_corpus	match_ok_fallback	std :: fs :: read_to_string (& absolute)	FP	skipped_unreadable and CorpusKind::Unreadable preserve the failed read
+102	src/metrics/semantic/corpus.rs	292	5	walk_recursive	if_ok	std :: fs :: canonicalize (dir)	FP	canonicalization failure still attempts read_dir rather than treating the directory as absent
+103	src/metrics/semantic/corpus.rs	297	19	walk_recursive	match_ok_fallback	std :: fs :: read_dir (dir)	TP	a directory read fault silently removes a corpus subtree
+104	src/metrics/semantic/corpus.rs	308	24	walk_recursive	match_ok_fallback	std :: fs :: metadata (& path)	TP	a metadata fault silently removes a corpus entry
+105	src/metrics/semantic/corpus.rs	334	5	display_path_for	if_ok	absolute . strip_prefix (root)	FP	lexical path containment chooses a display path without I/O
+106	src/metrics/semantic/embeddings/runtime.rs	179	39	run_with_provider	match_ok_fallback	build_embedder (cfg , & api_key)	FP	EmbeddingPassOutcome preserves the error in its Failed verdict
+107	src/metrics/semantic/embeddings/runtime.rs	199	20	run_with_provider	match_ok_fallback	open_sqlite_index (p)	FP	runtime_notes preserves the cache-open failure while using an in-memory cache
+108	src/metrics/semantic/embeddings/runtime.rs	242	23	run_with_provider	match_ok_fallback	embedder . embed (& texts)	FP	EmbeddingPassOutcome preserves the provider error in its Failed verdict
+109	src/metrics/semantic/mod.rs	1611	35	concrete_category_for_unit_id	ok	start . parse ()	FP	unit-id number parsing is an in-memory recognition operation
+110	src/metrics/semantic/mod.rs	1612	31	concrete_category_for_unit_id	ok	end . parse ()	FP	unit-id number parsing is an in-memory recognition operation
+111	src/metrics/semantic/parameter_mixup.rs	196	5	scan_source_with_options	let_ok_else	syn :: parse_file (source)	FP	in-memory syntax recognition has no fallible store or I/O producer
+112	src/metrics/semantic/stringly_typed.rs	65	9	scan_with_options	let_ok_else	syn :: parse_file (source)	FP	in-memory syntax recognition has no fallible store or I/O producer
+113	src/metrics/semantic/structural.rs	281	21	from_toml	if_ok	"Glob :: new (& format ! (""**/{pat}""))"	FP	derived glob compilation has no fallible store or I/O producer
+114	src/metrics/semantic/structural.rs	285	21	from_toml	if_ok	Glob :: new (stripped)	FP	derived glob compilation has no fallible store or I/O producer
+115	src/metrics/semantic/structural.rs	301	25	from_toml	if_ok	"Glob :: new (& format ! (""**/{pat}""))"	FP	derived exemption glob compilation has no fallible store or I/O producer
+116	src/metrics/semantic/structural.rs	305	25	from_toml	if_ok	Glob :: new (stripped)	FP	derived exemption glob compilation has no fallible store or I/O producer
+117	src/metrics/semantic/structural.rs	349	17	automated_defaults	if_ok	Glob :: new (g)	FP	built-in glob compilation has no fallible store or I/O producer
+118	src/metrics/semantic/structural.rs	353	21	automated_defaults	if_ok	"Glob :: new (& format ! (""**/{g}""))"	FP	built-in glob compilation has no fallible store or I/O producer
+119	src/metrics/semantic/structural.rs	357	21	automated_defaults	if_ok	Glob :: new (stripped)	FP	built-in glob compilation has no fallible store or I/O producer
+120	src/metrics/semantic/structural.rs	362	49	automated_defaults	ok	builder . build ()	FP	built-in glob-set compilation has no fallible store or I/O producer
+121	src/metrics/semantic/structural.rs	369	21	automated_defaults	if_ok	Glob :: new (g)	FP	built-in exemption compilation has no fallible store or I/O producer
+122	src/metrics/semantic/structural.rs	373	25	automated_defaults	if_ok	"Glob :: new (& format ! (""**/{g}""))"	FP	built-in exemption compilation has no fallible store or I/O producer
+123	src/metrics/semantic/structural.rs	377	25	automated_defaults	if_ok	Glob :: new (stripped)	FP	built-in exemption compilation has no fallible store or I/O producer
+124	src/metrics/semantic/structural.rs	382	37	automated_defaults	ok	ex_builder . build ()	FP	built-in exemption-set compilation has no fallible store or I/O producer
+125	src/metrics/semantic/structural.rs	1055	9	matches_disallowed_import	if_ok	Glob :: new (pat_clean)	FP	import glob recognition has no fallible store or I/O producer
+126	src/metrics/semantic/structural.rs	1084	5	extract_source_references	if_ok	syn :: parse_file (source)	FP	in-memory syntax recognition has no fallible store or I/O producer
+127	src/metrics/semantic/taxonomy.rs	508	39	parse_cfg_predicate	ok	std :: str :: from_utf8 (name)	FP	UTF-8 validation of a cfg token is an in-memory recognition operation
+128	src/metrics/semantic/taxonomy.rs	516	39	parse_cfg_predicate	ok	std :: str :: from_utf8 (name)	FP	UTF-8 validation of a cfg token is an in-memory recognition operation
+129	src/metrics/semantic/taxonomy.rs	542	35	parse_cfg_predicate	ok	std :: str :: from_utf8 (name)	FP	UTF-8 validation of a cfg token is an in-memory recognition operation
+130	src/metrics/semantic/units.rs	82	19	collect_units	match_ok_fallback	std :: fs :: read_to_string (Path :: new (path))	TP	a source read fault silently removes semantic units
+131	src/metrics/semantic/units.rs	195	5	match_arm_tokens	if_ok	syn :: parse_str :: < syn :: Block > (body)	FP	in-memory function-body recognition has no fallible store or I/O producer
+132	src/metrics/semantic/units.rs	350	54	read_identifier	ok	std :: str :: from_utf8 (& bytes [start .. j])	FP	UTF-8 identifier validation is an in-memory recognition operation
+133	src/metrics/shape.rs	131	14	check_fn	ok	source_map . span_to_snippet (body_span)	FP	unavailable compiler source text is an observational measurement limitation
+134	src/metrics/thresholds.rs	278	9	resolve_one	if_ok	raw . parse :: < u32 > ()	FP	invalid threshold input is diagnosed after the success-only branch
+135	src/metrics/triage/ceremony.rs	235	20	collect_for_paths	match_ok_fallback	std :: fs :: read_to_string (Path :: new (path))	TP	a source read fault inserts an empty ceremony count
+136	src/metrics/triage/comments.rs	450	9	collect_for_paths	let_ok_else	std :: fs :: read_to_string (path)	TP	a source read fault silently removes comment evidence
+137	src/metrics/triage/invariants.rs	229	20	collect_for_paths	match_ok_fallback	std :: fs :: read_to_string (Path :: new (path))	TP	a source read fault takes the documented no-invariant-mentions path
+138	src/metrics/triage/token_match.rs	395	14	char_literal_end	ok	std :: str :: from_utf8 (& bytes [next ..])	FP	UTF-8 character validation is an in-memory recognition operation

@@ -1,0 +1,3 @@
+# Protect CI workflow and gate script against unreviewed changes.
+.github/workflows/** @aeronmiles
+scripts/gate @aeronmiles

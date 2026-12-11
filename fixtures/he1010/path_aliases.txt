@@ -1,0 +1,4 @@
+crates/service-api/tests/../src/routes.rs|crates/service-api/src/routes.rs|100
+crates/service-api/../build_stamp.rs|crates/build_stamp.rs|200
+tests/../build_stamp.rs|build_stamp.rs|200
+tests/../crates/service-rpc/src/events/types.rs|crates/service-rpc/src/events/types.rs|300

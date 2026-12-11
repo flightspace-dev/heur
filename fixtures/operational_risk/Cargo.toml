@@ -1,0 +1,20 @@
+[package]
+name = "heur_operational_risk_fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Standalone workspace so `cargo check` from this directory does not
+# attach to any parent workspace cargo finds while walking up the
+# directory tree.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "time", "sync", "fs"] }
+
+# F697 operational-risk fixture. Compiled by `verify.sh` under
+# `RUSTC_WORKSPACE_WRAPPER=heur` so the new detectors fire and the
+# JSON report can be asserted against expected per-detector counts.

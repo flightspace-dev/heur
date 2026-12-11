@@ -1,0 +1,13 @@
+schema_version = 2
+
+[[advisory_structural_zones]]
+name = "filesystem"
+paths = ["src/model/**"]
+disallowed_imports = ["std::fs::*"]
+allowed_imports = ["std::fs::read"]
+exempt_paths = ["src/model/bridge.rs"]
+
+[[advisory_structural_zones]]
+name = "unused_network"
+paths = ["src/plain/**"]
+disallowed_imports = ["std::net::*"]

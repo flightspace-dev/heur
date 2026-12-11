@@ -1,0 +1,8 @@
+[package]
+name = "he1069-repros"
+version = "0.0.0"
+edition = "2021"
+publish = false
+[workspace]
+[dependencies]
+rusqlite = "=0.39.0"

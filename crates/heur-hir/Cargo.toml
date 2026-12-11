@@ -1,0 +1,29 @@
+[package]
+name = "heur-hir"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+description = "Floating-nightly rustc_private HIR analysis driver companion for heur."
+
+[lib]
+name = "heur_hir"
+path = "src/lib.rs"
+
+[[bin]]
+name = "heur-hir"
+path = "src/bin/heur-hir.rs"
+
+[dependencies]
+heur = { path = "../heur-core" }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+syn = { version = "2", features = ["full", "visit"] }
+toml = { version = "1.1.2", default-features = false, features = ["parse", "serde"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

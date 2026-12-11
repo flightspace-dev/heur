@@ -1,0 +1,13 @@
+{
+  "$schema": "https://skills.sh/schemas/skills.sh.schema.json",
+  "notGrouped": "bottom",
+  "groupings": [
+    {
+      "title": "Rust Static Analysis",
+      "description": "Run, configure, gate, and interpret Rust static-analysis scans with heur (stable core + optional nightly heur-hir companion).",
+      "skills": [
+        "heur"
+      ]
+    }
+  ]
+}

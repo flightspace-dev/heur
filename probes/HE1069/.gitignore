@@ -1,0 +1,4 @@
+.work/
+target/
+.heur/
+__pycache__/

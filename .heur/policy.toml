@@ -1,0 +1,29 @@
+# `.heur/policy.toml` — Schema v2 lockable gate & detector policy for heuristic-rs
+# ([[HE1105]], [[HE1109]]). 100% canonicalized into `PolicySnapshot`.
+schema_version = 2
+
+[tiers]
+fast = ["T0", "T1"]
+full = ["T0", "T1", "T2"]
+
+[gate]
+fail_on_new_denies = true
+fail_on_new_hazards = true
+fail_on_new_anti_gaming = true
+fail_on_expired_exemptions = true
+suppression_gate = "hazard_only"
+coverage_floor = 80.0
+
+[clippy_ingest]
+use_defaults = true
+lints = []
+
+[exclusions]
+dev_only_features = []
+justification_comment_markers = ["// discarded-error-ok:"]
+
+[trigger_lists]
+durability_hints = []
+blocking_callees = []
+unbounded_channel_paths = ["crates/heur-core/src", "crates/heur-hir/src"]
+application_libraries = []

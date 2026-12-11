@@ -1,0 +1,6 @@
+schema_version = 2
+
+[[advisory_structural_zones]]
+name = "no_collections"
+paths = ["src/**"]
+disallowed_imports = ["std::collections::*"]

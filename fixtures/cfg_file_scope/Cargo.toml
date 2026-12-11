@@ -1,0 +1,20 @@
+[package]
+name = "cfg_file_scope_fixture"
+version = "0.1.0"
+edition = "2021"
+
+[workspace]
+
+[[test]]
+name = "custom_test"
+path = "targets/test.rs"
+harness = false
+
+[[bench]]
+name = "custom_bench"
+path = "targets/bench.rs"
+harness = false
+
+[[example]]
+name = "custom_example"
+path = "targets/example.rs"

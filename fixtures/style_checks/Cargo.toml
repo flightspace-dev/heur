@@ -1,0 +1,11 @@
+[package]
+name = "style_checks"
+version = "0.0.0"
+edition = "2021"
+[workspace]
+members = ["member"]
+exclude = ["external"]
+[dependencies]
+style_member = { path = "member" }
+style_external = { path = "external" }
+style_attrs = { path = "attrs" }

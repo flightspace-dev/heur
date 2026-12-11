@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/heur-core",
+    "crates/heur-hir",
+]
+default-members = ["crates/heur-core"]
+
+# Compile-time lock-in for the 36 all-target-zero Clippy lints spanning both
+# `heur`'s gated `[clippy_ingest]` hazard defaults (8 of 9; `unwrap_used`
+# remains enforced on production targets via `heur scan --clippy` because
+# unit/integration tests use `.unwrap()`) and the 28 ungated `DiagnosticShape`
+# Clippy lints (routed to `diagnostic_shape.proxy_shape_notes`, not `[clippy_ingest]`).
+[workspace.lints.clippy]
+# Guard hazards & lock lifetimes (P10 Rule 6)
+await_holding_lock = "warn"
+await_holding_refcell_ref = "warn"
+significant_drop_in_scrutinee = "warn"
+significant_drop_tightening = "warn"
+
+# Core API hygiene & safety documentation
+fallible_impl_from = "warn"
+large_enum_variant = "warn"
+missing_safety_doc = "warn"
+struct_excessive_bools = "warn"
+undocumented_unsafe_blocks = "warn"
+
+# Built-in Google Rust Style Guide API-shape & hygiene lints
+borrowed_box = "warn"
+clone_on_ref_ptr = "warn"
+collapsible_str_replace = "warn"
+dbg_macro = "warn"
+derivable_impls = "warn"
+enum_glob_use = "warn"
+fn_params_excessive_bools = "warn"
+format_push_string = "warn"
+implicit_clone = "warn"
+inefficient_to_string = "warn"
+len_without_is_empty = "warn"
+match_wildcard_for_single_variants = "warn"
+needless_for_each = "warn"
+new_without_default = "warn"
+panic_in_result_fn = "warn"
+ptr_arg = "warn"
+rc_buffer = "warn"
+rc_mutex = "warn"
+redundant_clone = "warn"
+ref_option = "warn"
+should_implement_trait = "warn"
+string_add = "warn"
+todo = "warn"
+unimplemented = "warn"
+unnecessary_unwrap = "warn"
+wildcard_imports = "warn"
+wrong_self_convention = "warn"

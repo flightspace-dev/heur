@@ -1,0 +1,9 @@
+{
+  "command": "sh scripts/gate",
+  "exit_code": 1,
+  "elapsed_seconds": 50.34,
+  "scan_processes_observed": 2,
+  "scan_timeout_seconds": 180,
+  "timeout_reason": null,
+  "failure": "AssertionError: BoxLocal must still fire; encoded flags masked fixture opt-in RUSTFLAGS"
+}

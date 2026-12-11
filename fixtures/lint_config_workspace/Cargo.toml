@@ -1,0 +1,3 @@
+[workspace]
+members = ["active", "exempt"]
+resolver = "2"

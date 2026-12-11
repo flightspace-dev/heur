@@ -1,0 +1,21 @@
+[package]
+name = "heur_expanded_hir_fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+macro-shape = []
+source-depth-guard = []
+tokio-regression = []
+nested-proc-macro = ["nested-body-macro"]
+
+[dependencies]
+tokio = { version = "1", default-features = false, features = ["rt", "macros"] }
+tracing = { path = "tracing" }
+nested-body-macro = { path = "nested-body-macro", optional = true }

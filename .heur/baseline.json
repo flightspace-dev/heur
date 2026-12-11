@@ -1,0 +1,197 @@
+{
+  "schema_version": 2,
+  "comparability": {
+    "schema_version": 2,
+    "heur_version": "0.1.0",
+    "heur_git_sha": "c60eee8259b8",
+    "lint_set_version": "0.1.0-v2",
+    "rustc_version_verbose": "rustc 1.102.0-nightly (5f4effd57 2026-11-13)\nbinary: rustc\ncommit-hash: 5f4effd579500175af844241eb179e756190f1e7\ncommit-date: 2026-11-13\nhost: aarch64-apple-darwin\nrelease: 1.102.0-nightly\nLLVM version: 23.1.5",
+    "wrapped_command": [
+      "cargo",
+      "+nightly",
+      "check",
+      "--workspace",
+      "--locked"
+    ],
+    "feature_flags": [],
+    "repo_head_sha": "c60eee8259b8b144921b226a10d1d350782c0301",
+    "policy_snapshot": {
+      "clippy_ingest": {
+        "lints": [],
+        "use_defaults": true
+      },
+      "exclusions": {
+        "dev_only_features": [],
+        "justification_comment_markers": [
+          "// discarded-error-ok:"
+        ]
+      },
+      "gate": {
+        "coverage_floor": 80.0,
+        "fail_on_expired_exemptions": true,
+        "fail_on_new_anti_gaming": true,
+        "fail_on_new_denies": true,
+        "fail_on_new_hazards": true,
+        "suppression_gate": "hazard_only"
+      },
+      "schema_version": 2,
+      "tiers": {
+        "fast": [
+          "t0",
+          "t1"
+        ],
+        "full": [
+          "t0",
+          "t1",
+          "t2"
+        ]
+      },
+      "trigger_lists": {
+        "application_libraries": [],
+        "blocking_callees": [],
+        "durability_hints": [
+          "audit",
+          "cache",
+          "checkpoint",
+          "compensation",
+          "journal",
+          "log",
+          "outbox",
+          "replay",
+          "rollback",
+          "transaction",
+          "wal"
+        ],
+        "unbounded_channel_paths": [
+          "crates/heur-core/src",
+          "crates/heur-hir/src"
+        ]
+      }
+    }
+  },
+  "tier_receipts": [
+    {
+      "tier": "t0",
+      "state": {
+        "state": "measured"
+      },
+      "files_measured": 231,
+      "files_total": 231,
+      "duration_ms": 1030,
+      "invocation_count": 0
+    },
+    {
+      "tier": "t1",
+      "state": {
+        "state": "measured"
+      },
+      "files_measured": 231,
+      "files_total": 231,
+      "duration_ms": 6033,
+      "invocation_count": 0
+    },
+    {
+      "tier": "t2",
+      "state": {
+        "state": "measured"
+      },
+      "files_measured": 197,
+      "files_total": 231,
+      "duration_ms": 25554,
+      "invocation_count": 6
+    }
+  ],
+  "entries": [],
+  "approved_suppressions": [
+    {
+      "path": "crates/heur-core/src/cli/baseline.rs",
+      "kind": "allow",
+      "lint_or_feature": "clippy::too_many_arguments",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/cli/triage.rs",
+      "kind": "allow",
+      "lint_or_feature": "clippy::too_many_arguments",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/config/policy.rs",
+      "kind": "allow",
+      "lint_or_feature": "clippy::struct_excessive_bools",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/config/policy_diff.rs",
+      "kind": "allow",
+      "lint_or_feature": "clippy::struct_excessive_bools",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/metrics/assurance/global_state/analyzer.rs",
+      "kind": "allow",
+      "lint_or_feature": "dead_code",
+      "count": 2
+    },
+    {
+      "path": "crates/heur-core/src/metrics/assurance/macro_opacity/walk.rs",
+      "kind": "allow",
+      "lint_or_feature": "clippy::too_many_arguments",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/source/mod.rs",
+      "kind": "allow",
+      "lint_or_feature": "clippy::too_many_arguments",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/cli/fingerprint.rs",
+      "kind": "justification_comment",
+      "lint_or_feature": "// discarded-error-ok:",
+      "count": 4
+    },
+    {
+      "path": "crates/heur-core/src/cli/gate.rs",
+      "kind": "justification_comment",
+      "lint_or_feature": "// discarded-error-ok:",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/cli/mod.rs",
+      "kind": "justification_comment",
+      "lint_or_feature": "// discarded-error-ok:",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/cli/runner.rs",
+      "kind": "justification_comment",
+      "lint_or_feature": "// discarded-error-ok:",
+      "count": 7
+    },
+    {
+      "path": "crates/heur-core/src/lenses/mod.rs",
+      "kind": "justification_comment",
+      "lint_or_feature": "// discarded-error-ok:",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/metrics/assurance/guard_hazards/suppressions.rs",
+      "kind": "justification_comment",
+      "lint_or_feature": "// discarded-error-ok:",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/metrics/semantic/stringly_typed.rs",
+      "kind": "justification_comment",
+      "lint_or_feature": "// discarded-error-ok:",
+      "count": 1
+    },
+    {
+      "path": "crates/heur-core/src/passes/t0.rs",
+      "kind": "justification_comment",
+      "lint_or_feature": "// discarded-error-ok:",
+      "count": 1
+    }
+  ]
+}

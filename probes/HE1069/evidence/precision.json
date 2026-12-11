@@ -1,0 +1,8 @@
+{
+  "parsed_files": 122,
+  "tp": 47,
+  "fp": 91,
+  "total": 138,
+  "precision": 0.34057971014492755,
+  "grading_target": "silent I/O/decode failure merged with absent record or empty observation; not confirmed bugs"
+}

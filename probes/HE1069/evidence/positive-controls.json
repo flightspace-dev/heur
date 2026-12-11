@@ -1,0 +1,253 @@
+{
+  "candidates": [
+    {
+      "column": 16,
+      "line": 6,
+      "owner": "swallowed_10",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 29,
+      "line": 19,
+      "owner": "bound_10",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 29,
+      "line": 33,
+      "owner": "default_10",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 47,
+      "owner": "swallowed_50",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 29,
+      "line": 100,
+      "owner": "bound_50",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 29,
+      "line": 154,
+      "owner": "default_50",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 208,
+      "owner": "swallowed_200",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 29,
+      "line": 411,
+      "owner": "bound_200",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 29,
+      "line": 615,
+      "owner": "default_200",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 819,
+      "owner": "reference_01",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 842,
+      "owner": "reference_02",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 865,
+      "owner": "reference_03",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 888,
+      "owner": "reference_04",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 911,
+      "owner": "reference_05",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 934,
+      "owner": "reference_06",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 957,
+      "owner": "reference_07",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 980,
+      "owner": "reference_08",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 1003,
+      "owner": "reference_09",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 1026,
+      "owner": "reference_10",
+      "path": "probes/HE1069/repros/src/dilution.rs",
+      "producer": "fallible ()",
+      "shape": "ok"
+    },
+    {
+      "column": 16,
+      "line": 33,
+      "owner": "he1069_01_show_task",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "store . get (id)",
+      "shape": "match_ok_fallback"
+    },
+    {
+      "column": 14,
+      "line": 46,
+      "owner": "he1069_02_project_rows",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "store . get (row_id)",
+      "shape": "ok"
+    },
+    {
+      "column": 22,
+      "line": 52,
+      "owner": "he1069_02_project_rows",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "store . get_including_deleted (row_id)",
+      "shape": "ok"
+    },
+    {
+      "column": 43,
+      "line": 69,
+      "owner": "he1069_03_import",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "store . find (\"source\" , eid)",
+      "shape": "ok"
+    },
+    {
+      "column": 10,
+      "line": 82,
+      "owner": "he1069_04_store_display_ids",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "store . lock_conn ()",
+      "shape": "ok"
+    },
+    {
+      "column": 44,
+      "line": 83,
+      "owner": "he1069_04_store_display_ids",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "prefix_map (& conn)",
+      "shape": "ok"
+    },
+    {
+      "column": 10,
+      "line": 98,
+      "owner": "he1069_05_scoped_alias",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "tx . query_row (\"SELECT value FROM aliases WHERE scope = ?1\" , [scope] , | row | Ok (row . get :: < _ , String > (0) ?) ,)",
+      "shape": "ok"
+    },
+    {
+      "column": 73,
+      "line": 114,
+      "owner": "he1069_06_resolve_status_alias_in_tx",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "tx . prepare (\"SELECT old_name, new_name FROM aliases\")",
+      "shape": "ok"
+    },
+    {
+      "column": 10,
+      "line": 121,
+      "owner": "he1069_06_resolve_status_alias_in_tx",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "stmt . query_map ([] , | row | { Ok ((row . get :: < _ , String > (0) ? , row . get :: < _ , String > (1) ?)) }) . ok () ? . collect :: < Result < Vec < _ > , _ > > ()",
+      "shape": "ok"
+    },
+    {
+      "column": 10,
+      "line": 119,
+      "owner": "he1069_06_resolve_status_alias_in_tx",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "stmt . query_map ([] , | row | { Ok ((row . get :: < _ , String > (0) ? , row . get :: < _ , String > (1) ?)) })",
+      "shape": "ok"
+    },
+    {
+      "column": 9,
+      "line": 132,
+      "owner": "he1069_07_supersession_index",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "payload . parse :: < u32 > ()",
+      "shape": "let_ok_else"
+    },
+    {
+      "column": 9,
+      "line": 149,
+      "owner": "he1069_08_hydrate",
+      "path": "probes/HE1069/repros/src/lib.rs",
+      "producer": "adapter . fetch_detail (id)",
+      "shape": "if_ok"
+    }
+  ],
+  "parsed_files": 2
+}

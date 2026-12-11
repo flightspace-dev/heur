@@ -1,0 +1,6 @@
+schema_version = 2
+
+[[advisory_structural_zones]]
+name = "model_authority_isolation"
+paths = ["src/lib.rs"]
+disallowed_imports = ["std::os::unix::net::*"]

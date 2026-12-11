@@ -1,0 +1,21 @@
+[package]
+name = "heur_anchor_fixture"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Standalone workspace so `cargo check` from this directory does not
+# attach to any parent workspace cargo finds while walking up the
+# directory tree.
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+shape-probe = []
+test-context-production-guard = []
+
+# F695 anchor fixture. Compiled by `verify.sh` under
+# `RUSTC_WORKSPACE_WRAPPER=heur` so the heur lints fire and the JSON
+# report can be diffed against the documented expected scores.

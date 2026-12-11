@@ -1,0 +1,270 @@
+# `.heur/domain.toml` — Schema v2 ungated advisory vocabulary & Human Review Lens
+# display thresholds for heuristic-rs ([[HE1105]], [[HE1109]]).
+schema_version = 2
+
+cross_boundary_peer_classes = ["authority", "boundary"]
+
+ceremony_markers = [
+    ".as_object()",
+    ".as_object_mut()",
+    ".as_array()",
+    ".as_array_mut()",
+    ".as_str()",
+    "std::env::var(",
+    "std::env::var_os(",
+    "env::var(",
+    "env::var_os(",
+    ".map_err(",
+    "def_path_str(",
+    "tcx.def_path_str(",
+]
+
+[diagnostic_shape]
+# Pinned to defaults (fires at source depth 5 / >80 fn LOC / >500 file LOC).
+file_loc = 500
+fn_loc = 80
+nesting = 4
+
+[comment_rules]
+terms = [
+    "must",
+    "never",
+    "invariant",
+    "atomic",
+    "deterministic",
+    "fail-closed",
+    "dedup",
+    "unverified",
+    "schema_version",
+]
+context_peer_classes = ["authority", "boundary"]
+
+# --- Advisory peer-class taxonomy ---
+[[peer_classes]]
+class = "authority"
+globs = [
+    "crates/heur-hir/src/hir/**",
+    "crates/heur-hir/src/lints/**",
+    "crates/heur-hir/src/hir_passes/**",
+    "crates/heur-core/src/ledger/**",
+    "crates/heur-core/src/gate/**",
+    "crates/heur-core/src/config/**",
+    "crates/heur-core/src/catalog/**",
+    "crates/heur-core/src/wire/**",
+]
+
+[[peer_classes]]
+class = "boundary"
+globs = [
+    "crates/heur-core/src/cli/**",
+    "crates/heur-core/src/init/**",
+    "crates/heur-core/src/clippy/**",
+    "crates/heur-core/src/cfg/**",
+    "crates/heur-core/src/source/**",
+    "crates/heur-core/src/git.rs",
+    "crates/heur-core/src/frontend.rs",
+    "crates/heur-core/src/bin/**",
+    "crates/heur-hir/src/collector/**",
+    "crates/heur-hir/src/diag.rs",
+    "crates/heur-hir/src/bin/**",
+]
+
+[[peer_classes]]
+class = "render"
+globs = ["crates/heur-core/src/lenses/**"]
+
+# --- Advisory AST/symbol-level structural import isolation ---
+[[advisory_structural_zones]]
+name = "wire_isolation"
+paths = ["crates/heur-core/src/wire/**"]
+disallowed_imports = [
+    "rustc_ast::*",
+    "rustc_driver::*",
+    "rustc_errors::*",
+    "rustc_hir::*",
+    "rustc_lint::*",
+    "rustc_middle::*",
+    "rustc_session::*",
+    "rustc_span::*",
+    "crate::cli::*",
+    "crate::lenses::*",
+    "crate::gate::*",
+    "crate::ledger::*",
+    "std::process::*",
+    "std::net::*",
+]
+
+[[advisory_structural_zones]]
+name = "lenses_renderer_isolation"
+paths = ["crates/heur-core/src/lenses/**"]
+disallowed_imports = [
+    "rustc_ast::*",
+    "rustc_driver::*",
+    "rustc_errors::*",
+    "rustc_hir::*",
+    "rustc_lint::*",
+    "rustc_middle::*",
+    "rustc_session::*",
+    "rustc_span::*",
+    "crate::cli::*",
+    "std::fs::*",
+    "std::process::*",
+    "std::net::*",
+]
+
+[[advisory_structural_zones]]
+name = "hir_primitives_isolation"
+paths = ["crates/heur-hir/src/hir/**"]
+disallowed_imports = [
+    "serde_json::*",
+    "std::process::*",
+    "std::net::*",
+]
+
+[[advisory_structural_zones]]
+name = "lints_detector_isolation"
+paths = ["crates/heur-hir/src/lints/**"]
+disallowed_imports = [
+    "std::process::*",
+    "std::net::*",
+]
+
+[[advisory_structural_zones]]
+name = "ledger_gate_isolation"
+paths = ["crates/heur-core/src/ledger/**", "crates/heur-core/src/gate/**"]
+disallowed_imports = [
+    "rustc_ast::*",
+    "rustc_driver::*",
+    "rustc_errors::*",
+    "rustc_hir::*",
+    "rustc_lint::*",
+    "rustc_middle::*",
+    "rustc_session::*",
+    "rustc_span::*",
+    "crate::cli::*",
+    "crate::lenses::*",
+    "std::process::*",
+    "std::net::*",
+]
+
+[[advisory_structural_zones]]
+name = "metrics_passes_isolation"
+paths = ["crates/heur-core/src/metrics/**", "crates/heur-core/src/passes/**"]
+disallowed_imports = [
+    "rustc_ast::*",
+    "rustc_driver::*",
+    "rustc_errors::*",
+    "rustc_hir::*",
+    "rustc_lint::*",
+    "rustc_middle::*",
+    "rustc_session::*",
+    "rustc_span::*",
+    "crate::cli::*",
+    "crate::lenses::*",
+    "crate::init::*",
+    "std::net::*",
+]
+
+[[advisory_structural_zones]]
+name = "orchestration_zero_egress"
+paths = [
+    "crates/heur-core/src/cli/**",
+    "crates/heur-core/src/init/**",
+    "crates/heur-core/src/clippy/**",
+    "crates/heur-core/src/cfg/**",
+    "crates/heur-core/src/source/**",
+    "crates/heur-core/src/git.rs",
+    "crates/heur-core/src/frontend.rs",
+    "crates/heur-core/src/sloc.rs",
+    "crates/heur-core/src/path_identity.rs",
+    "crates/heur-core/src/lib.rs",
+    "crates/heur-core/src/bin/**",
+    "crates/heur-core/build.rs",
+    "crates/heur-hir/src/collector/**",
+    "crates/heur-hir/src/diag.rs",
+    "crates/heur-hir/src/lib.rs",
+    "crates/heur-hir/src/bin/**",
+    "crates/heur-hir/build.rs",
+]
+disallowed_imports = ["std::net::*"]
+
+# --- Advisory invariant-density vocabulary ---
+[[invariant_terms]]
+term = "FindingDraft"
+weight = 1.2
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "InvocationReport"
+weight = 1.3
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "ObservationLedger"
+weight = 1.2
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "GateOutcome"
+weight = 1.5
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "GatePolicyConfig"
+weight = 1.3
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "BaselineEntryV2"
+weight = 1.3
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "Classification"
+weight = 1.2
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "EvidenceGrade"
+weight = 1.5
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "compute_audit"
+weight = 1.5
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "evaluate_v2"
+weight = 1.5
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "aggregate_run"
+weight = 1.4
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "resolve_workspace_root"
+weight = 1.3
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "CONFIG_SCHEMA_VERSION"
+weight = 1.4
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "LEDGER_SCHEMA_VERSION"
+weight = 1.3
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "reconciliation_keys"
+weight = 1.3
+match_mode = "identifier"
+
+[[invariant_terms]]
+term = "frontend_threads"
+weight = 1.2
+match_mode = "identifier"

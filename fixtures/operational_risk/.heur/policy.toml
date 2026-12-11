@@ -1,0 +1,16 @@
+schema_version = 2
+
+[tiers]
+fast = ["T0", "T1"]
+full = ["T0", "T1", "T2"]
+
+[gate]
+fail_on_new_denies = true
+fail_on_new_hazards = true
+fail_on_new_anti_gaming = true
+fail_on_expired_exemptions = true
+suppression_gate = "hazard_only"
+coverage_floor = 80.0
+
+[trigger_lists]
+blocking_callees = ["blocking_call_in_async::custom_blocking"]

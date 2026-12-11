@@ -1,0 +1,6 @@
+schema_version = 2
+
+[[advisory_structural_zones]]
+name = "no_unix_networking"
+paths = ["src/**/*.rs"]
+disallowed_imports = ["std::os::unix::net::*"]
