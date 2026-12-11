@@ -68,7 +68,7 @@ heur init --root /path/to/workspace [--force]
 # Default <= 35-line plain-English Human Review Lens (stable T0,T1)
 heur scan
 
-# Verbose human summary with churn-weighted Diagnostic Shape hotspots
+# Verbose human summary with single-pass bounded churn inquiry signaling (requires T1)
 heur scan --verbose --with-churn
 
 # Full verbatim Layer A ObservationLedger v2 JSON
@@ -102,7 +102,7 @@ Key `heur scan` options:
 | `--stage fast\|full` | Select stage tiers from `.heur/policy.toml` (`fast` = `T0,T1`; `full` = `T0,T1,T2`). |
 | `--tier T0,T1[,T2]` | Explicit comma-separated tier set (overrides `--stage`). Passing `-- <cmd>` implies `T2` unless `--tier` excludes it. |
 | `--since <GIT_REF>` | Scope `T0` touched-file metadata (never narrows `T1`/`T2` workspace coverage). |
-| `--with-churn` | Collect 30/90/180d git churn to weight Layer B Diagnostic Shape hotspots. |
+| `--with-churn` | Single-pass bounded `--name-only` git churn inquiry (`180d`, `5,000`-commit cap, `5 s` timeout) persisted as raw Layer A `metrics_snapshot.churn_inquiry` (`LEDGER_SCHEMA_VERSION = 2`); weights Layer B Diagnostic Shape hotspots (`[churn: N/30d]` / `[cooling]`), adds inline active-churn suffixes on `fix-plan` invariant items, and is strictly excluded from `agent-json`, `sarif`, and `gate` pass/fail. Requires `T1` (`--tier T0 --with-churn` warns and is a no-op). |
 | `--semantic[=dual\|lexical\|structural]` | Enable optional semantic advisory telemetry (`--semantic-source-root`, `--semantic-scope`, `--semantic-include-tests`). |
 | `--strict` | Promote strict-candidate `panic_in_drop` to `Deny`. |
 | `--clippy` | Run managed `cargo clippy` (`--cap-lints warn`) and ingest Two-Plane results. |

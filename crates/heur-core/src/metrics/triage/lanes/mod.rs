@@ -37,7 +37,7 @@ use super::comments::{CommentGrade, CommentIndex};
 use super::invariants::InvariantIndex;
 use super::peer_class::PeerClassifier;
 use super::LaneEvidence;
-use crate::metrics::churn::ChurnIndex;
+use crate::metrics::churn::ChurnInquiry;
 use crate::metrics::weights::risk_weight;
 use crate::report::finding::{Excess, Finding};
 use crate::report::RunReport;
@@ -172,7 +172,7 @@ pub fn compute(
     report: &RunReport,
     peer: &PeerClassifier,
     invariants: Option<&InvariantIndex>,
-    churn: Option<&ChurnIndex>,
+    churn: Option<&ChurnInquiry>,
     ceremony: Option<&CeremonyIndex>,
 ) -> PerFileLanes {
     compute_with_comments(report, peer, invariants, churn, ceremony, None)
@@ -184,7 +184,7 @@ pub fn compute_with_comments(
     report: &RunReport,
     peer: &PeerClassifier,
     invariants: Option<&InvariantIndex>,
-    churn: Option<&ChurnIndex>,
+    churn: Option<&ChurnInquiry>,
     ceremony: Option<&CeremonyIndex>,
     comments: Option<&CommentIndex>,
 ) -> PerFileLanes {
@@ -196,7 +196,7 @@ pub fn compute_with_comments(
     );
     base_availability.set(
         OptionalLane::ChangeAmplification,
-        churn.is_some_and(|idx| !idx.is_empty()),
+        churn.is_some_and(|inq| !inq.files.is_empty()),
     );
     base_availability.set(
         OptionalLane::Boundary,
@@ -214,7 +214,9 @@ pub fn compute_with_comments(
         if let Some(hits) = ceremony.and_then(|idx| idx.for_path(&f.path)) {
             apply_ceremony(&mut raw, hits);
         }
-        if let Some(c) = churn.and_then(|idx| idx.get(&f.path)) {
+        if let Some(c) =
+            churn.and_then(|inq| inq.files.get(&crate::path_identity::normalize(&f.path)))
+        {
             apply_churn(&mut raw, c);
         }
         if let Some(file_invariants) = invariants.and_then(|idx| idx.for_path(&f.path)) {
@@ -240,27 +242,36 @@ fn apply_ceremony(raw: &mut FileLaneRaw, hits: &super::ceremony::CeremonyHits) {
     raw.compression_ceremony_evidence = hits.compression_evidence.clone();
 }
 
-fn apply_churn(raw: &mut FileLaneRaw, c: &crate::metrics::churn::FileChurn) {
-    let lines = c.lines_changed_90d as f64;
-    let commits = c.commits_90d as f64;
-    raw.change_amplification = (1.0 + commits).ln() * (1.0 + lines).ln();
-    if commits == 0.0 && lines == 0.0 {
+fn apply_churn(raw: &mut FileLaneRaw, entry: &crate::metrics::churn::FileChurnInquiry) {
+    raw.change_amplification = crate::metrics::churn::active_mass(entry).ln_1p();
+    if raw.change_amplification == 0.0 && entry.commits_30d == 0 && entry.commits_180d == 0 {
         return;
     }
-    raw.change_amplification_evidence.push(LaneEvidence {
-        kind: "churn_90d".into(),
-        term: None,
-        name: None,
-        count: Some(c.commits_90d as u64),
-        span_lines: Some(c.lines_changed_90d),
-        branches: None,
-    });
-    if c.bugfix_commits_90d > 0 {
+    if entry.commits_30d > 0 {
         raw.change_amplification_evidence.push(LaneEvidence {
-            kind: "bugfix_commits_90d".into(),
+            kind: "churn_30d".into(),
             term: None,
             name: None,
-            count: Some(c.bugfix_commits_90d as u64),
+            count: Some(u64::from(entry.commits_30d)),
+            span_lines: None,
+            branches: None,
+        });
+    } else if raw.change_amplification > 0.0 {
+        raw.change_amplification_evidence.push(LaneEvidence {
+            kind: "churn_180d".into(),
+            term: None,
+            name: None,
+            count: Some(u64::from(entry.commits_180d)),
+            span_lines: None,
+            branches: None,
+        });
+    }
+    if entry.bugfix_commits_30d > 0 {
+        raw.change_amplification_evidence.push(LaneEvidence {
+            kind: "bugfix_commits_30d".into(),
+            term: None,
+            name: None,
+            count: Some(u64::from(entry.bugfix_commits_30d)),
             span_lines: None,
             branches: None,
         });

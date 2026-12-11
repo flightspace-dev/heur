@@ -709,22 +709,47 @@ globs = ["src/store/**"]
 
     // ---- Slice 6: change_amplification ----
 
-    use crate::metrics::churn::{ChurnIndex, FileChurn};
+    use crate::metrics::churn::{
+        ChurnCollectionState, ChurnInquiry, ChurnReceipt, FileChurnInquiry,
+        CHURN_INQUIRY_SCHEMA_VERSION,
+    };
 
-    fn churn_for(rows: &[(&str, u32, u32, u32)]) -> ChurnIndex {
-        let mut idx = ChurnIndex::new();
-        for (path, commits_90d, lines_90d, bugfix_90d) in rows {
-            idx.insert(
+    fn churn_for(rows: &[(&str, u32, u32, Vec<[u32; 3]>)]) -> ChurnInquiry {
+        let mut files = BTreeMap::new();
+        for (path, commits_30d, bugfix_30d, touches) in rows {
+            let commits_180d = (*commits_30d).max(touches.len() as u32);
+            files.insert(
                 (*path).to_string(),
-                FileChurn {
-                    commits_90d: *commits_90d,
-                    lines_changed_90d: *lines_90d,
-                    bugfix_commits_90d: *bugfix_90d,
-                    ..Default::default()
+                FileChurnInquiry {
+                    commits_30d: *commits_30d,
+                    commits_180d,
+                    bugfix_commits_30d: *bugfix_30d,
+                    bugfix_commits_180d: *bugfix_30d,
+                    touches: touches.clone(),
+                    recent_commits: Vec::new(),
                 },
             );
         }
-        idx
+        ChurnInquiry {
+            schema_version: CHURN_INQUIRY_SCHEMA_VERSION,
+            receipt: ChurnReceipt {
+                state: ChurnCollectionState::Measured,
+                workspace_prefix: String::new(),
+                head_sha: None,
+                head_committer_time: None,
+                oldest_commit_time: None,
+                history_span_days: None,
+                is_shallow: false,
+                commits_scanned: 0,
+                invalid_timestamp_commits: 0,
+                clock_skew_commits: 0,
+                unmatched_churn_paths: 0,
+                bugfix_matched_commits: 0,
+                bugfix_rate: 0.0,
+                caveats: Vec::new(),
+            },
+            files,
+        }
     }
 
     #[test]
@@ -783,7 +808,15 @@ globs = ["src/store/**"]
             ),
         ];
         let report = build_report(findings, &[("src/hot.rs", 600), ("src/quiet.rs", 600)]);
-        let churn = churn_for(&[("src/hot.rs", 25, 800, 4), ("src/quiet.rs", 1, 5, 0)]);
+        let churn = churn_for(&[
+            (
+                "src/hot.rs",
+                6,
+                4,
+                vec![[0, 0, 1], [86_400, 1, 1], [2 * 86_400, 2, 1]],
+            ),
+            ("src/quiet.rs", 0, 0, vec![[45 * 86_400, 100, 1]]),
+        ]);
         let triage = compute_triage(
             &report,
             &PeerClassifier::empty(),
@@ -806,12 +839,15 @@ globs = ["src/store/**"]
         let quiet_lane = quiet.metric_lanes.get("change_amplification").unwrap();
         assert!(hot_lane.available && quiet_lane.available);
         assert!(hot_lane.raw.unwrap() > quiet_lane.raw.unwrap());
-        // Bugfix-marked commits surface as a second evidence
-        // record.
+        assert!(hot_lane.evidence.iter().any(|e| e.kind == "churn_30d"));
+        // Bugfix-marked commits surface as a second evidence record.
         assert!(hot_lane
             .evidence
             .iter()
-            .any(|e| e.kind == "bugfix_commits_90d"));
+            .any(|e| e.kind == "bugfix_commits_30d"));
+        // Fallback churn_180d evidence emitted when active_mass > 0 but commits_30d == 0.
+        assert!(quiet_lane.raw.unwrap() > 0.0);
+        assert!(quiet_lane.evidence.iter().any(|e| e.kind == "churn_180d"));
     }
 
     #[test]
@@ -847,7 +883,15 @@ globs = ["src/store/**"]
             ),
         ];
         let report = build_report(findings, &[("src/a.rs", 600), ("src/b.rs", 600)]);
-        let churn = churn_for(&[("src/a.rs", 30, 1500, 3), ("src/b.rs", 0, 0, 0)]);
+        let churn = churn_for(&[
+            (
+                "src/a.rs",
+                5,
+                3,
+                vec![[0, 0, 1], [86_400, 1, 1], [2 * 86_400, 2, 1]],
+            ),
+            ("src/b.rs", 0, 0, vec![]),
+        ]);
         let triage = compute_triage(
             &report,
             &PeerClassifier::empty(),
@@ -1280,55 +1324,6 @@ family = "j"
 patterns = ["json!("]
 "#;
         let _ = CeremonyCounter::from_toml(toml).unwrap();
-    }
-
-    #[test]
-    fn existing_hotspots_by_churn_unchanged_by_triage() {
-        // Triage layer must NOT touch the existing
-        // `metrics.hotspots_by_churn` ranking. Build a report with
-        // pre-populated churn hotspots and confirm they survive a
-        // triage pass.
-        let findings = vec![finding_with(
-            "F-1",
-            "src/x.rs",
-            "deep_nesting",
-            Axis::Complexity,
-            1,
-            None,
-            Some(Excess::NestingDepth {
-                depth: 5,
-                threshold: 4,
-            }),
-            None,
-        )];
-        let mut report = build_report(findings, &[("src/x.rs", 700)]);
-        let pre_existing = vec![crate::metrics::churn::ChurnHotspot {
-            path: "src/sentinel.rs".into(),
-            weighted: 42.0,
-            weighted_per_ksloc: 1.0,
-            sloc: 100,
-            churn_adjusted_hotspot: 99.0,
-            structural_hotspot: 2.0,
-            bug_cache_score: 0.0,
-            commits_90d: 1,
-            lines_changed_90d: 1,
-            unique_authors: 1,
-            bugfix_commits_90d: 0,
-        }];
-        report.metrics.hotspots_by_churn = pre_existing.clone();
-        let churn = churn_for(&[("src/x.rs", 5, 50, 0)]);
-        let triage = compute_triage(
-            &report,
-            &PeerClassifier::empty(),
-            None,
-            Some(&churn),
-            None,
-            None,
-        );
-        // Triage envelope is populated…
-        assert!(!triage.is_empty());
-        // …and existing hotspots_by_churn is untouched on the report.
-        assert_eq!(report.metrics.hotspots_by_churn, pre_existing);
     }
 }
 

@@ -141,7 +141,7 @@ pub enum SubCmd {
         /// Compute touched files since this git reference (scopes T0; never narrows T1/T2).
         #[arg(long)]
         since: Option<String>,
-        /// Collect git-churn counts to weight Diagnostic Shape hotspots.
+        /// Collect bounded single-pass `--name-only` git churn inquiry signals (180d window, 5,000-commit cap, 5s timeout) to weight Diagnostic Shape hotspots. Requires tier T1 (emits a warning and is a no-op under `--tier T0`).
         #[arg(long)]
         with_churn: bool,
         /// Enable semantic advisory analysis (`dual` | `lexical` | `structural`).
@@ -215,7 +215,7 @@ pub enum SubCmd {
         /// Output format: `pretty` | `json` | `agent-json` | `sarif` | `fix-plan`.
         #[arg(long, default_value = "pretty")]
         format: LensFormat,
-        /// Collect git-churn counts to weight Diagnostic Shape hotspots.
+        /// Collect bounded single-pass `--name-only` git churn inquiry signals to weight Diagnostic Shape hotspots. Strictly advisory (never gates pass/fail); requires tier T1 (warns and is a no-op under `--tier T0`).
         #[arg(long)]
         with_churn: bool,
         /// Optional compiler command to wrap for T2 analysis (everything after `--`).
@@ -244,7 +244,7 @@ pub enum SubCmd {
         keep_artifacts: bool,
         #[command(flatten)]
         report_file: ReportFileOptions,
-        /// Collect git-churn counts to weight hotspots.
+        /// Collect bounded single-pass `--name-only` git churn inquiry signals and append inline active-churn suffixes to existing invariant findings only. Requires tier T1 (warns and is a no-op under `--tier T0`).
         #[arg(long)]
         with_churn: bool,
         /// Deprecated no-op: `heur fix-plan` is zero-config read-only by default.

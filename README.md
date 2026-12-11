@@ -68,7 +68,7 @@ A weaker tier can never resolve or overwrite a baseline entry captured at a stro
 # Default <= 35-line plain-English Human Review Lens (T0,T1 on stable Rust)
 heur scan
 
-# Verbose human summary with churn-weighted Diagnostic Shape hotspots
+# Single-pass bounded `--name-only` churn inquiry signaling (requires T1; `--verbose` prints Churn Receipt, score decomposition, commit pointers, and active churn outside shape hotspots)
 heur scan --verbose --with-churn
 
 # Full verbatim Layer A ObservationLedger v2 JSON

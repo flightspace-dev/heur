@@ -111,11 +111,13 @@ total = severity_weight × axis_weight × context_multiplier × confidence_weigh
 - `confidence_weight`: `false_positive_shape` -> `0.10`, else explicit finding confidence, else built-in catalog default (no user-mutable weight overrides).
 - `Finding.evidence`: capped at `4,096` bytes (`4 KiB`) per finding.
 
-### Layer B Consumer Budgets
+### Layer B Consumer Budgets & Churn Inquiry Routing
 
-- **`--format pretty` (Human Review Lens):** `<= 35` lines by default (`--verbose` for full output); stateless 80th-percentile Diagnostic Shape hotspot ranking (`ACTIVE_LANE_PCT_THRESHOLD = 80.0`), plain-English labels, zero raw acronyms.
-- **`--format agent-json` (Agentic Diff Lens):** `<= 32 KiB` summary envelope, `<= 20 KiB` `culprit_finding_ids`, `<= 256 KiB` touched-file detail (Hazard + Deny first), plus `TruncationNotice { omitted_count, full_ledger_path }`.
-- **`--format json`:** Full verbatim Layer A `ObservationLedger` v2.
+- **`--format pretty` (Human Review Lens):** `<= 35` lines by default (`--verbose` for full output); stateless 80th-percentile Diagnostic Shape hotspot ranking (`ACTIVE_LANE_PCT_THRESHOLD = 80.0`), plain-English labels, zero raw acronyms. With `--with-churn` (requires `T1`; warns and no-ops under `--tier T0`), adds at most `1` prioritized churn caveat line (`(+N more; run --verbose)` when multiple) and inline `[churn: N/30d]` / `[cooling]` cues derived statelessly from raw Layer A `metrics_snapshot.churn_inquiry` (`active_mass = Σ (1 / sqrt(n_files)) * exp(-age_days / 14) * exp(-lag_k / 100)`, `Active` iff `active_mass >= 0.15` with a `<= 30d`, `< 50`-file touch). `--verbose` renders `Churn Receipt` denominators (`ShallowHistory`, `NoRows`, `GitUnavailable`, `Truncated`, Laplace-smoothed `LowClassificationConfidence`), score decomposition, `<= 3` recent commit pointers, and `Active Churn Outside Shape Hotspots`.
+- **`--format fix-plan`:** Invariant-only Markdown checklist; with `--with-churn`, appends `[active churn: N commit(s) in 30d]` inline after `` (`{id}`) `` on existing `Active` invariant findings only (never emits standalone churn tasks).
+- **`--format agent-json` (Agentic Diff Lens):** `<= 32 KiB` summary envelope, `<= 20 KiB` `culprit_finding_ids`, `<= 256 KiB` touched-file detail (Hazard + Deny first), plus `TruncationNotice { omitted_count, full_ledger_path }`. Strictly omits all churn fields (`0` churn bytes).
+- **`--format sarif` & `heur gate`:** Strictly decoupled from churn signals (`gate` verdicts, exit codes, `BaselineV2`, and `--require-improvement` ignore churn).
+- **`--format json`:** Full verbatim Layer A `ObservationLedger` v2 (including additive `metrics_snapshot.churn_inquiry`, live `per_file_churn`, and legacy 3-variant `churn_caveat`).
 
 ### External `--clippy-json` Verification Requirements
 
@@ -164,4 +166,17 @@ jq '{
   truncated,
   retained_run_dir
 }' gate-agent.json
+
+# 4. Inspect Layer A churn inquiry receipt, caveats, and top recent-30d files
+jq '{
+  schema_version: .metrics_snapshot.churn_inquiry.schema_version,
+  receipt: .metrics_snapshot.churn_inquiry.receipt,
+  top_30d: (
+    (.metrics_snapshot.churn_inquiry.files // {})
+    | to_entries
+    | sort_by(-.value.commits_30d, -.value.commits_180d, .key)
+    | .[:10]
+    | map({path: .key, c30: .value.commits_30d, c180: .value.commits_180d, touches: (.value.touches | length)})
+  )
+}' ledger.json
 ```

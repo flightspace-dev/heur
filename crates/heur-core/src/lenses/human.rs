@@ -10,11 +10,15 @@
 //! 3. **Plain-English vocabulary:** Default output NEVER prints opaque raw
 //!    telemetry acronyms (`LDI`, `ESPEI`, `ICD`, `HPAI`, `CGRD`).
 
-use super::{invariant_kind, plain_english_metric_label, push_fmt};
+use super::{extract_churn_inquiry, invariant_kind, plain_english_metric_label, push_fmt};
 use crate::catalog::InvariantKind;
 use crate::gate::{AxisLedger, GateExplain, GateOutcome};
 use crate::ledger::{
     DiagnosticShapeItem, LedgerFinding, MeasurementState, ObservationLedger, TierReceipt,
+};
+use crate::metrics::churn::{
+    active_mass, classify_activity, ChurnActivityState, ChurnCaveat, ChurnCollectionState,
+    ChurnInquiry, ChurnInquiryCaveat, FileChurnInquiry, TruncationReason,
 };
 use crate::wire::finding::{Axis, Excess, Severity};
 use std::cmp::Ordering;
@@ -56,6 +60,11 @@ pub struct RankedDiagnosticHotspot {
     pub percentile: f64,
     pub active_lane: bool,
     pub touched: bool,
+    pub churn_inquiry: Option<FileChurnInquiry>,
+    pub churn_activity: Option<ChurnActivityState>,
+    pub active_mass: Option<f64>,
+    pub raw_pressure: f64,
+    pub cohort_size: usize,
 }
 
 /// Render a human-readable review summary over an immutable
@@ -74,6 +83,11 @@ pub fn render_human(
 
 /// Compute churn-weighted Diagnostic Shape hotspots and stateless
 /// 80th-percentile ranks purely from `&ObservationLedger` (zero mutation).
+///
+/// Ranks only files carrying `DiagnosticShapeItem`s (or `fn_shapes` fallback
+/// when no shape items exist); actively churning files without structural
+/// shape issues are surfaced in `--verbose` and `--format json` rather than
+/// injected into the default 35-line hotspot list.
 pub fn rank_diagnostic_hotspots(ledger: &ObservationLedger) -> Vec<RankedDiagnosticHotspot> {
     let touched_set: BTreeSet<String> = ledger
         .touched_files
@@ -81,7 +95,12 @@ pub fn rank_diagnostic_hotspots(ledger: &ObservationLedger) -> Vec<RankedDiagnos
         .map(|p| crate::path_identity::normalize(p))
         .collect();
 
-    let churn_map = extract_per_file_churn(&ledger.metrics_snapshot);
+    let inquiry = extract_churn_inquiry(&ledger.metrics_snapshot);
+    let legacy_churn_map = if inquiry.is_none() {
+        extract_per_file_churn(&ledger.metrics_snapshot)
+    } else {
+        BTreeMap::new()
+    };
 
     #[derive(Default)]
     struct FileAcc {
@@ -131,62 +150,95 @@ pub fn rank_diagnostic_hotspots(ledger: &ObservationLedger) -> Vec<RankedDiagnos
         return Vec::new();
     }
 
-    let mut preliminary: Vec<(String, String, usize, f64, f64, bool)> = by_file
+    struct PreliminaryHotspot {
+        path: String,
+        primary_label: String,
+        item_count: usize,
+        raw_pressure: f64,
+        churn_weight: f64,
+        weighted_score: f64,
+        touched: bool,
+        churn_inquiry: Option<FileChurnInquiry>,
+        churn_activity: Option<ChurnActivityState>,
+        active_mass: Option<f64>,
+    }
+
+    let mut preliminary: Vec<PreliminaryHotspot> = by_file
         .into_iter()
         .map(|(path, acc)| {
             let touched = touched_set.contains(&path);
-            let churn_commits = churn_map.get(&path).copied().unwrap_or(0);
-            let base_churn = if churn_commits > 0 {
-                1.0 + (churn_commits as f64).ln_1p()
+            let touched_mult = if touched { 1.5 } else { 1.0 };
+            let (base_churn, file_inquiry, activity, mass_opt) = if let Some(ref inq) = inquiry {
+                if let Some(entry) = inq.files.get(&path) {
+                    let mass = active_mass(entry);
+                    let state = classify_activity(entry);
+                    (
+                        1.0 + mass.ln_1p(),
+                        Some(entry.clone()),
+                        Some(state),
+                        Some(mass),
+                    )
+                } else {
+                    (1.0, None, None, Some(0.0))
+                }
             } else {
-                1.0
+                let churn_commits = legacy_churn_map.get(&path).copied().unwrap_or(0);
+                let base = if churn_commits > 0 {
+                    1.0 + (churn_commits as f64).ln_1p()
+                } else {
+                    1.0
+                };
+                (base, None, None, None)
             };
-            let churn_weight = if touched {
-                base_churn * 1.5
-            } else {
-                base_churn
-            };
+            let churn_weight = base_churn * touched_mult;
             let weighted_score = acc.raw_pressure * churn_weight;
-            (
+            PreliminaryHotspot {
                 path,
-                acc.primary_label,
-                acc.item_count,
+                primary_label: acc.primary_label,
+                item_count: acc.item_count,
+                raw_pressure: acc.raw_pressure,
                 churn_weight,
                 weighted_score,
                 touched,
-            )
+                churn_inquiry: file_inquiry,
+                churn_activity: activity,
+                active_mass: mass_opt,
+            }
         })
         .collect();
 
     let n = preliminary.len();
-    let scores: Vec<f64> = preliminary.iter().map(|row| row.4).collect();
+    let scores: Vec<f64> = preliminary.iter().map(|row| row.weighted_score).collect();
 
     let mut ranked: Vec<RankedDiagnosticHotspot> = preliminary
         .drain(..)
-        .map(
-            |(path, primary_label, item_count, churn_weight, weighted_score, touched)| {
-                let percentile = if n <= 1 {
-                    100.0
-                } else {
-                    let strictly_less = scores
-                        .iter()
-                        .filter(|&&other| other + 1e-12 < weighted_score)
-                        .count();
-                    (strictly_less as f64 / (n - 1) as f64) * 100.0
-                };
-                let active_lane = percentile + 1e-9 >= ACTIVE_LANE_PCT_THRESHOLD;
-                RankedDiagnosticHotspot {
-                    path,
-                    primary_label,
-                    item_count,
-                    churn_weight,
-                    weighted_score,
-                    percentile,
-                    active_lane,
-                    touched,
-                }
-            },
-        )
+        .map(|row| {
+            let percentile = if n <= 1 {
+                100.0
+            } else {
+                let strictly_less = scores
+                    .iter()
+                    .filter(|&&other| other + 1e-12 < row.weighted_score)
+                    .count();
+                (strictly_less as f64 / (n - 1) as f64) * 100.0
+            };
+            let active_lane = percentile + 1e-9 >= ACTIVE_LANE_PCT_THRESHOLD;
+            RankedDiagnosticHotspot {
+                path: row.path,
+                primary_label: row.primary_label,
+                item_count: row.item_count,
+                churn_weight: row.churn_weight,
+                weighted_score: row.weighted_score,
+                percentile,
+                active_lane,
+                touched: row.touched,
+                churn_inquiry: row.churn_inquiry,
+                churn_activity: row.churn_activity,
+                active_mass: row.active_mass,
+                raw_pressure: row.raw_pressure,
+                cohort_size: n,
+            }
+        })
         .collect();
 
     ranked.sort_by(|a, b| {
@@ -433,7 +485,14 @@ fn render_default(
         }
     }
 
-    // 5. Top churn-weighted Diagnostic Shape hotspots (stateless 80th-percentile ranking).
+    // 5. Optional single-line churn caveat + churn-weighted Diagnostic Shape hotspots.
+    let churn_inquiry = extract_churn_inquiry(&ledger.metrics_snapshot);
+    if let Some(caveat_line) =
+        format_default_churn_caveat_line(churn_inquiry.as_ref(), &ledger.metrics_snapshot)
+    {
+        lines.push(caveat_line);
+    }
+
     let hotspots = rank_diagnostic_hotspots(ledger);
     let show_n = opts.top_hotspots.min(hotspots.len());
     if hotspots.is_empty() {
@@ -453,10 +512,11 @@ fn render_default(
         for (idx, spot) in hotspots.iter().take(show_n).enumerate() {
             let active_tag = if spot.active_lane { " [active]" } else { "" };
             let touched_tag = if spot.touched { " [touched]" } else { "" };
+            let churn_tag = format_inline_churn_tag(spot);
             lines.push(BudgetLine::new(
                 LinePriority::Normal,
                 format!(
-                    "  {}. {} — {} ({} item(s), p{:.0}){}{}",
+                    "  {}. {} — {} ({} item(s), p{:.0}){}{}{}",
                     idx + 1,
                     spot.path,
                     sanitize_plain_english(&spot.primary_label),
@@ -464,6 +524,7 @@ fn render_default(
                     spot.percentile,
                     active_tag,
                     touched_tag,
+                    churn_tag,
                 ),
             ));
         }
@@ -732,7 +793,12 @@ fn render_verbose(
         }
     }
 
-    // 6. Diagnostic Shape hotspots & notes.
+    // 6. Churn Receipt (when churn_inquiry present) + Diagnostic Shape hotspots & notes.
+    let churn_inquiry = extract_churn_inquiry(&ledger.metrics_snapshot);
+    if let Some(ref inquiry) = churn_inquiry {
+        render_verbose_churn_receipt(&mut out, inquiry);
+    }
+
     let hotspots = rank_diagnostic_hotspots(ledger);
     push_fmt(
         &mut out,
@@ -749,10 +815,11 @@ fn render_verbose(
     } else {
         let cap = opts.top_hotspots.max(hotspots.len());
         for (idx, spot) in hotspots.iter().take(cap).enumerate() {
+            let churn_tag = format_inline_churn_tag(spot);
             push_fmt(
                 &mut out,
                 format_args!(
-                    "  {}. {} — {} ({} item(s), weight {:.2}, p{:.0}{})\n",
+                    "  {}. {} — {} ({} item(s), weight {:.2}, p{:.0}{}){}\n",
                     idx + 1,
                     spot.path,
                     spot.primary_label,
@@ -760,9 +827,16 @@ fn render_verbose(
                     spot.weighted_score,
                     spot.percentile,
                     if spot.active_lane { ", active" } else { "" },
+                    churn_tag,
                 ),
             );
+            if churn_inquiry.is_some() {
+                render_verbose_hotspot_churn_detail(&mut out, spot);
+            }
         }
+    }
+    if let Some(ref inquiry) = churn_inquiry {
+        render_verbose_outside_hotspots(&mut out, inquiry, &hotspots);
     }
     if !ledger.diagnostic_shape.proxy_shape_notes.is_empty() {
         out.push_str("  Notes:\n");
@@ -992,4 +1066,259 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
     let mut s: String = text.chars().take(max_chars - 3).collect();
     s.push_str("...");
     s
+}
+
+fn format_inline_churn_tag(spot: &RankedDiagnosticHotspot) -> String {
+    match (&spot.churn_activity, &spot.churn_inquiry) {
+        (Some(ChurnActivityState::Active), Some(entry)) => {
+            format!(" [churn: {}/30d]", entry.commits_30d)
+        }
+        (Some(ChurnActivityState::Cooling), _) => " [cooling]".to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn caveat_precedence(caveat: &ChurnInquiryCaveat) -> u8 {
+    match caveat {
+        ChurnInquiryCaveat::GitUnavailable { .. } => 0,
+        ChurnInquiryCaveat::Truncated { .. } => 1,
+        ChurnInquiryCaveat::ShallowHistory => 2,
+        ChurnInquiryCaveat::NoRows => 3,
+        ChurnInquiryCaveat::LowClassificationConfidence { .. } => 4,
+    }
+}
+
+fn format_churn_inquiry_caveat_summary(caveat: &ChurnInquiryCaveat) -> String {
+    match caveat {
+        ChurnInquiryCaveat::GitUnavailable { reason } => {
+            format!(
+                "git unavailable ({})",
+                truncate_chars(&single_line(reason), 120)
+            )
+        }
+        ChurnInquiryCaveat::Truncated {
+            reason,
+            limit_value,
+            unit,
+        } => match reason {
+            TruncationReason::Timeout => {
+                format!("git log timed out at {limit_value}{unit} (partial churn discarded)")
+            }
+            TruncationReason::MaxCommits => {
+                format!("git log capped at {limit_value} {unit}")
+            }
+        },
+        ChurnInquiryCaveat::ShallowHistory => {
+            "shallow git history (older commits unavailable)".to_owned()
+        }
+        ChurnInquiryCaveat::NoRows => "no matching Rust commits in 180d window".to_owned(),
+        ChurnInquiryCaveat::LowClassificationConfidence {
+            bugfix_matched,
+            commits_scanned,
+            bugfix_rate,
+        } => format!(
+            "low bugfix subject match rate ({bugfix_matched}/{commits_scanned}, {:.1}%)",
+            bugfix_rate * 100.0
+        ),
+    }
+}
+
+fn format_default_churn_caveat_line(
+    inquiry: Option<&ChurnInquiry>,
+    metrics_snapshot: &serde_json::Value,
+) -> Option<BudgetLine> {
+    if let Some(inq) = inquiry {
+        let primary = inq
+            .receipt
+            .caveats
+            .iter()
+            .min_by_key(|c| caveat_precedence(c))?;
+        let is_failed = matches!(inq.receipt.state, ChurnCollectionState::Failed { .. });
+        let priority = if is_failed
+            || matches!(
+                primary,
+                ChurnInquiryCaveat::GitUnavailable { .. }
+                    | ChurnInquiryCaveat::Truncated { .. }
+                    | ChurnInquiryCaveat::ShallowHistory
+            ) {
+            LinePriority::High
+        } else {
+            LinePriority::Normal
+        };
+        let extra = if inq.receipt.caveats.len() > 1 {
+            format!(" (+{} more; run --verbose)", inq.receipt.caveats.len() - 1)
+        } else {
+            String::new()
+        };
+        return Some(BudgetLine::new(
+            priority,
+            format!(
+                "Churn caveat: {}{extra}",
+                format_churn_inquiry_caveat_summary(primary)
+            ),
+        ));
+    }
+
+    let legacy: ChurnCaveat =
+        serde_json::from_value(metrics_snapshot.get("churn_caveat")?.clone()).ok()?;
+    let (priority, summary) = match &legacy {
+        ChurnCaveat::GitUnavailable { reason } => (
+            LinePriority::High,
+            format!(
+                "git unavailable ({})",
+                truncate_chars(&single_line(reason), 120)
+            ),
+        ),
+        ChurnCaveat::ShallowHistory => (
+            LinePriority::High,
+            "shallow git history (older commits unavailable)".to_owned(),
+        ),
+        ChurnCaveat::NoRows => (
+            LinePriority::Normal,
+            "no matching commits in churn window".to_owned(),
+        ),
+    };
+    Some(BudgetLine::new(
+        priority,
+        format!("Churn caveat: {summary}"),
+    ))
+}
+
+fn render_verbose_churn_receipt(out: &mut String, inquiry: &ChurnInquiry) {
+    let r = &inquiry.receipt;
+    let state_label = match &r.state {
+        ChurnCollectionState::Measured => "Measured".to_owned(),
+        ChurnCollectionState::Degraded => "Degraded".to_owned(),
+        ChurnCollectionState::Failed {
+            exit_code,
+            stderr_excerpt,
+        } => {
+            let code_str = exit_code
+                .map(|c| format!("exit {c}"))
+                .unwrap_or_else(|| "spawn/io error".to_owned());
+            if stderr_excerpt.is_empty() {
+                format!("Failed ({code_str})")
+            } else {
+                format!(
+                    "Failed ({code_str}: {})",
+                    truncate_chars(&single_line(stderr_excerpt), 120)
+                )
+            }
+        }
+    };
+    let span_str = r
+        .history_span_days
+        .map(|d| format!("{d}d"))
+        .unwrap_or_else(|| "none".to_owned());
+    push_fmt(
+        out,
+        format_args!(
+            "\nChurn Receipt:\n  state: {state_label} | span: {span_str} | commits_scanned: {} | files_matched: {} | shallow: {}\n",
+            r.commits_scanned,
+            inquiry.files.len(),
+            r.is_shallow,
+        ),
+    );
+    push_fmt(
+        out,
+        format_args!(
+            "  bugfix_matched: {}/{} ({:.1}%) | invalid_ts: {} | clock_skew: {} | unmatched_paths: {}\n",
+            r.bugfix_matched_commits,
+            r.commits_scanned,
+            r.bugfix_rate * 100.0,
+            r.invalid_timestamp_commits,
+            r.clock_skew_commits,
+            r.unmatched_churn_paths,
+        ),
+    );
+    if !r.caveats.is_empty() {
+        out.push_str("  caveats:\n");
+        for caveat in &r.caveats {
+            push_fmt(
+                out,
+                format_args!("    - {}\n", format_churn_inquiry_caveat_summary(caveat)),
+            );
+        }
+    }
+}
+
+fn render_verbose_hotspot_churn_detail(out: &mut String, spot: &RankedDiagnosticHotspot) {
+    let mass = spot.active_mass.unwrap_or(0.0);
+    let touched_mult = if spot.touched { 1.5 } else { 1.0 };
+    push_fmt(
+        out,
+        format_args!(
+            "      churn: raw_pressure={:.2}, active_mass={:.3}, churn_weight={:.2}, touched_mult={:.1}x, cohort n={}\n",
+            spot.raw_pressure, mass, spot.churn_weight, touched_mult, spot.cohort_size,
+        ),
+    );
+    if let Some(ref entry) = spot.churn_inquiry {
+        if !entry.recent_commits.is_empty() {
+            out.push_str("      recent commits: ");
+            for (idx, ptr) in entry.recent_commits.iter().take(3).enumerate() {
+                if idx > 0 {
+                    out.push_str(", ");
+                }
+                let unit = if ptr.files_touched == 1 {
+                    "file"
+                } else {
+                    "files"
+                };
+                push_fmt(
+                    out,
+                    format_args!(
+                        "{} ({}d ago, {} {unit})",
+                        ptr.short_sha, ptr.age_days, ptr.files_touched
+                    ),
+                );
+            }
+            out.push('\n');
+        }
+    }
+}
+
+fn render_verbose_outside_hotspots(
+    out: &mut String,
+    inquiry: &ChurnInquiry,
+    hotspots: &[RankedDiagnosticHotspot],
+) {
+    let hotspot_paths: BTreeSet<&str> = hotspots.iter().map(|h| h.path.as_str()).collect();
+    let mut outside: Vec<(&str, &FileChurnInquiry, f64)> = inquiry
+        .files
+        .iter()
+        .filter(|(path, entry)| {
+            !hotspot_paths.contains(path.as_str())
+                && classify_activity(entry) == ChurnActivityState::Active
+        })
+        .map(|(path, entry)| (path.as_str(), entry, active_mass(entry)))
+        .collect();
+    outside.sort_by(|a, b| {
+        b.2.partial_cmp(&a.2)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| a.0.cmp(b.0))
+    });
+    outside.truncate(3);
+    if outside.is_empty() {
+        return;
+    }
+    push_fmt(
+        out,
+        format_args!(
+            "\nActive Churn Outside Shape Hotspots (top {}):\n",
+            outside.len()
+        ),
+    );
+    for (idx, (path, entry, mass)) in outside.iter().enumerate() {
+        push_fmt(
+            out,
+            format_args!(
+                "  {}. {} — [churn: {}/30d] (active_mass={:.3}, 180d={})\n",
+                idx + 1,
+                path,
+                entry.commits_30d,
+                mass,
+                entry.commits_180d,
+            ),
+        );
+    }
 }

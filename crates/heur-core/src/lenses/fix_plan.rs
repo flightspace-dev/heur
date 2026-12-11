@@ -8,10 +8,11 @@
 //! Never mixes `DiagnosticShape` or `Wip` (`ledger.experimental`) into
 //! required fix items.
 
-use super::{invariant_kind, plain_english_metric_label, push_fmt};
+use super::{extract_churn_inquiry, invariant_kind, plain_english_metric_label, push_fmt};
 use crate::catalog::InvariantKind;
 use crate::gate::{GateExplain, GateOutcome};
 use crate::ledger::{LedgerFinding, ObservationLedger};
+use crate::metrics::churn::{classify_activity, ChurnActivityState};
 use crate::wire::finding::{Axis, Severity};
 use std::collections::BTreeSet;
 
@@ -143,6 +144,8 @@ pub fn render_fix_plan(ledger: &ObservationLedger, gate: Option<&GateExplain>) -
         ),
     );
 
+    let churn_inquiry = extract_churn_inquiry(&ledger.metrics_snapshot);
+
     for group in [
         FixGroup::Deny,
         FixGroup::Safety,
@@ -162,10 +165,23 @@ pub fn render_fix_plan(ledger: &ObservationLedger, gate: Option<&GateExplain>) -
         for (_, norm_path, lf) in group_items {
             let f = &lf.finding;
             let label = plain_english_label_for_finding(lf);
+            let active_churn_suffix = churn_inquiry
+                .as_ref()
+                .and_then(|inq| inq.files.get(norm_path))
+                .filter(|entry| classify_activity(entry) == ChurnActivityState::Active)
+                .map(|entry| {
+                    let unit = if entry.commits_30d == 1 {
+                        "commit"
+                    } else {
+                        "commits"
+                    };
+                    format!(" [active churn: {} {unit} in 30d]", entry.commits_30d)
+                })
+                .unwrap_or_default();
             push_fmt(
                 &mut out,
                 format_args!(
-                    "- [ ] **{label}** (`{norm_path}:{}`) — {} (`{}`)\n",
+                    "- [ ] **{label}** (`{norm_path}:{}`) — {} (`{}`){active_churn_suffix}\n",
                     f.line,
                     single_line(&f.message),
                     f.id,

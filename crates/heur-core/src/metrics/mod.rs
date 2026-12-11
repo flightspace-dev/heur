@@ -137,15 +137,9 @@ pub struct Metrics {
     #[serde(default, skip_serializing_if = "is_empty_density")]
     pub density: density::DensityMetrics,
 
-    /// Structural hotspots ranked independently of lint findings. Empty unless `heur scan --with-churn`
-    /// ran and the orchestrator was inside a git repo.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub hotspots_by_churn: Vec<churn::ChurnHotspot>,
-
-    /// F699 — non-fatal caveat surfaced when `--with-churn` ran but
-    /// the resulting signal is degraded (shallow clone, empty
-    /// index, git unavailable). `None` when churn data is healthy
-    /// or `--with-churn` was not requested.
+    /// Non-fatal caveat surfaced when `--with-churn` ran but the resulting
+    /// signal is degraded (shallow clone, empty index, git unavailable).
+    /// `None` when churn data is healthy or `--with-churn` was not requested.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub churn_caveat: Option<churn::ChurnCaveat>,
 
@@ -245,7 +239,6 @@ impl Metrics {
             baseline: rollup_by_baseline(findings),
             shape: shape::ShapeMetrics::default(),
             density: density::DensityMetrics::default(),
-            hotspots_by_churn: Vec::new(),
             triage: triage::TriageMetrics::default(),
             semantic: semantic::SemanticMetrics::default(),
             rule_catalog: crate::catalog::DetectorCatalog::global().to_v1_rule_catalog(),
@@ -271,13 +264,6 @@ impl Metrics {
     /// Attach assurance metrics (execution boundedness, etc.).
     pub fn with_assurance(mut self, assurance: assurance::AssuranceMetrics) -> Self {
         self.assurance = assurance;
-        self
-    }
-
-    /// Attach structural hotspots ranked by commit frequency, size and bug cache. Called by the orchestrator when
-    /// `--with-churn` is set.
-    pub fn with_churn(mut self, churn: Vec<churn::ChurnHotspot>) -> Self {
-        self.hotspots_by_churn = churn;
         self
     }
 
