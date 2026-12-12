@@ -186,6 +186,20 @@ pub(crate) fn invariant_kind(lf: &LedgerFinding) -> Option<InvariantKind> {
     invariant_kind_for_ledger_finding(lf)
 }
 
+/// Deserialize `metrics_snapshot.churn_inquiry` when present, well-formed,
+/// and matching [`CHURN_INQUIRY_SCHEMA_VERSION`](crate::metrics::churn::CHURN_INQUIRY_SCHEMA_VERSION).
+pub(crate) fn extract_churn_inquiry(
+    snapshot: &serde_json::Value,
+) -> Option<crate::metrics::churn::ChurnInquiry> {
+    let raw = snapshot.get("churn_inquiry")?;
+    let inquiry: crate::metrics::churn::ChurnInquiry = serde_json::from_value(raw.clone()).ok()?;
+    if inquiry.schema_version == crate::metrics::churn::CHURN_INQUIRY_SCHEMA_VERSION {
+        Some(inquiry)
+    } else {
+        None
+    }
+}
+
 /// Append formatted arguments directly into a `String` without allocating an
 /// intermediate buffer.
 #[inline]

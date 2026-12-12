@@ -434,14 +434,12 @@ fn rebuild_metrics_after_promotion(report: &mut RunReport) {
     }
     let preserved_shape = std::mem::take(&mut report.metrics.shape);
     let preserved_density = std::mem::take(&mut report.metrics.density);
-    let preserved_churn = std::mem::take(&mut report.metrics.hotspots_by_churn);
     let preserved_triage = std::mem::take(&mut report.metrics.triage);
     let preserved_semantic = std::mem::take(&mut report.metrics.semantic);
 
     report.metrics = Metrics::from_findings(&report.findings, &sloc, &file_crate_map);
     report.metrics.shape = preserved_shape;
     report.metrics.density = preserved_density;
-    report.metrics.hotspots_by_churn = preserved_churn;
     report.metrics.triage = preserved_triage;
     report.metrics.semantic = preserved_semantic;
 

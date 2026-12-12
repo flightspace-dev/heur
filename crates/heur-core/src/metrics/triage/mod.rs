@@ -36,7 +36,6 @@
 //! - `metrics.weighted_total` / `weighted_per_ksloc`,
 //! - `metrics.raw_counts`, `by_axis`, `per_file`, `per_crate`,
 //!   `batches`, `hotspots_by_risk`, `hotspots_by_density`,
-//!   `hotspots_by_churn`,
 //! - `metrics.concentration`, `by_visibility`, `baseline`, `audit`,
 //! - `metrics.shape`, `metrics.density`.
 //!
@@ -264,7 +263,7 @@ pub fn compute_triage(
     report: &RunReport,
     peer: &PeerClassifier,
     invariants: Option<&InvariantIndex>,
-    churn: Option<&crate::metrics::churn::ChurnIndex>,
+    churn: Option<&crate::metrics::churn::ChurnInquiry>,
     ceremony: Option<&CeremonyIndex>,
     semantic: Option<&crate::metrics::semantic::SemanticReport>,
 ) -> TriageMetrics {
@@ -295,7 +294,7 @@ pub fn compute_base_triage(
     report: &RunReport,
     peer: &PeerClassifier,
     invariants: Option<&InvariantIndex>,
-    churn: Option<&crate::metrics::churn::ChurnIndex>,
+    churn: Option<&crate::metrics::churn::ChurnInquiry>,
     ceremony: Option<&CeremonyIndex>,
 ) -> TriageMetrics {
     compute_base_triage_with_comments(report, peer, invariants, churn, ceremony, None)
@@ -307,7 +306,7 @@ pub fn compute_base_triage_with_comments(
     report: &RunReport,
     peer: &PeerClassifier,
     invariants: Option<&InvariantIndex>,
-    churn: Option<&crate::metrics::churn::ChurnIndex>,
+    churn: Option<&crate::metrics::churn::ChurnInquiry>,
     ceremony: Option<&CeremonyIndex>,
     comments: Option<&CommentIndex>,
 ) -> TriageMetrics {

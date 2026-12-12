@@ -1,73 +1,53 @@
-//! Git-derived churn inputs and lint-independent structural hotspots.
+//! Single-pass, bounded git-churn inquiry collector and stateless Layer B
+//! scoring helpers.
 //!
-//! Opt-in via `heur scan --with-churn`. For each window (30 / 90 / 180
-//! days) we collect per-file:
-//!
-//! - commit count touching the file,
-//! - lines added + removed,
-//! - unique authors,
-//! - commits whose subject matches a "bugfix / revert" marker.
-//!
-//! Windows and bugfix ages are relative to the scanned HEAD's committer
-//! time. The ranking includes scanned production files even without findings:
-//!
-//! ```text
-//! bug_cache = sum(exp(-age_days / 60)) over bugfix commits in 180 days
-//! structural_hotspot = commits_90d * log10(1 + sloc) * (1 + bug_cache)
-//! ```
-//!
-//! The original lint-dependent score remains available for compatibility:
-//!
-//! ```text
-//! churn_adjusted = weighted_per_ksloc
-//!                * ln(1 + lines_changed_90d)
-//!                * ln(1 + unique_authors)
-//! ```
+//! Opt-in via `heur scan --with-churn` (and `--with-churn` on `gate` /
+//! `fix-plan`). Layer A persists strictly raw integer counts, bounded raw
+//! per-file touch tuples (`[age_secs, commit_lag, files_touched]`), recent
+//! commit pointers, and a typed [`ChurnReceipt`]. Layer B computes continuous
+//! dual-clock recency mass ([`active_mass`]) and activity state
+//! ([`classify_activity`]) statelessly in memory.
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
 
-// `%aE` deliberately applies the repository's `.mailmap`. That file is the
-// repository's own declaration of author identity, so it outranks our fallback
-// email-key heuristic. `%s` is Git's single-line subject, separated from
-// the first numstat record by a newline; header fields are NUL-separated.
-const LOG_FORMAT: &str = "--pretty=format:__HEUR_COMMIT__%x00%H%x00%ct%x00%an%x00%aE%x00%s";
+/// Current schema version of [`ChurnInquiry`].
+pub const CHURN_INQUIRY_SCHEMA_VERSION: u32 = 1;
 
-/// Exponential bug-cache decay time constant, in days.
-pub const BUG_CACHE_TAU_DAYS: f64 = 60.0;
+const COMMIT_MARKER: &[u8] = b"__HEUR_COMMIT__";
+const LOG_FORMAT: &str = "--pretty=format:__HEUR_COMMIT__%x00%H%x00%ct%x00%s%x00";
 const SECONDS_PER_DAY: i64 = 86_400;
+const WINDOW_30D_SECS: u64 = 30 * 86_400;
+const WINDOW_180D_SECS: u64 = 180 * 86_400;
+const CLOCK_SKEW_BUFFER_DAYS: i64 = 14;
+const MAX_COMMITS_SCANNED: usize = 5_000;
+const MAX_TOUCHES_PER_FILE: usize = 64;
+const MAX_RECENT_COMMITS: usize = 3;
+const MAX_STDERR_BYTES: usize = 4_096;
+const GIT_LOG_TIMEOUT: Duration = Duration::from_secs(5);
+const LOW_CONFIDENCE_MIN_COMMITS: u32 = 50;
+const LOW_CONFIDENCE_SMOOTHED_FLOOR: f64 = 0.04;
+const ACTIVE_MASS_THRESHOLD: f64 = 0.15;
+const FOCUSED_COMMIT_MAX_FILES: u32 = 50;
+const DECAY_TAU_TIME_DAYS: f64 = 14.0;
+const DECAY_TAU_COMMIT_LAG: f64 = 100.0;
 
-fn is_zero(value: &f64) -> bool {
-    *value == 0.0
-}
-
-/// F699 — caveat surfaced on `Metrics.churn_caveat` when the
-/// `--with-churn` collection produced no usable data, or when the
-/// underlying repository state means the churn signal should be
-/// treated with extra caution.
-///
-/// The caveat does not change pass/fail behaviour — `heur gate`
-/// continues to ignore the churn lane. It exists so reports
-/// disclose *why* the structural hotspot list is empty (or
-/// suspicious), which previously required interpreting an absent
-/// `hotspots_by_churn` rollup against silent log output.
+/// Legacy 3-variant caveat surfaced on `Metrics.churn_caveat` and
+/// `metrics_snapshot.churn_caveat` when `--with-churn` data is degraded or
+/// unavailable. Retained unchanged for `LEDGER_SCHEMA_VERSION = 2` wire
+/// compatibility.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum ChurnCaveat {
-    /// `git rev-parse --is-shallow-repository` returned `true`. The
-    /// 90/180-day windows are bounded by clone depth, so older
-    /// activity is invisible. Cold legacy debt may falsely score
-    /// low.
+    /// `git rev-parse --is-shallow-repository` returned `true`.
     ShallowHistory,
-    /// Collection succeeded but the index is empty — `git log` ran
-    /// but found no commits in the configured windows. Common when
-    /// the workspace was cloned shortly before the scan.
+    /// Collection succeeded but no live workspace files matched.
     NoRows,
-    /// `git` itself failed (binary not on `$PATH`, repo missing,
-    /// permission error). The carried `reason` mirrors `git`'s own
-    /// stderr where possible.
+    /// `git` itself failed or the workspace is not a git work tree.
     GitUnavailable { reason: String },
 }
 
@@ -81,296 +61,1050 @@ impl ChurnCaveat {
     }
 }
 
-/// True when the repository at `repo_root` is a shallow clone.
-/// Returns `false` on any kind of git failure — the caller treats
-/// that as `GitUnavailable` separately.
-pub fn is_shallow_repository(repo_root: &Path) -> bool {
-    Command::new("git")
-        .current_dir(repo_root)
-        .args(["rev-parse", "--is-shallow-repository"])
-        .output()
-        .ok()
-        .map(|out| {
-            out.status.success()
-                && String::from_utf8_lossy(&out.stdout)
-                    .trim()
-                    .eq_ignore_ascii_case("true")
-        })
-        .unwrap_or(false)
+/// Canonical Layer A churn inquiry payload persisted under
+/// `metrics_snapshot["churn_inquiry"]`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChurnInquiry {
+    pub schema_version: u32,
+    pub receipt: ChurnReceipt,
+    pub files: BTreeMap<String, FileChurnInquiry>,
 }
 
-/// F699 — emit a [`ChurnCaveat`] when the index suggests the churn
-/// lane is unreliable. Returns `None` when the index has rows and
-/// the repository is not shallow — the lane is then treated as
-/// normal.
-pub fn detect_caveat(repo_root: &Path, index: &ChurnIndex) -> Option<ChurnCaveat> {
-    if index.is_empty() {
-        return Some(ChurnCaveat::NoRows);
-    }
-    if is_shallow_repository(repo_root) {
-        return Some(ChurnCaveat::ShallowHistory);
-    }
-    None
+/// Collection provenance, scan denominators, integrity counters, and factual
+/// caveats for a `--with-churn` run. Never contains host-local absolute paths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChurnReceipt {
+    pub state: ChurnCollectionState,
+    pub workspace_prefix: String,
+    pub head_sha: Option<String>,
+    pub head_committer_time: Option<i64>,
+    pub oldest_commit_time: Option<i64>,
+    pub history_span_days: Option<u32>,
+    pub is_shallow: bool,
+    pub commits_scanned: u32,
+    pub invalid_timestamp_commits: u32,
+    pub clock_skew_commits: u32,
+    pub unmatched_churn_paths: u32,
+    pub bugfix_matched_commits: u32,
+    pub bugfix_rate: f64,
+    pub caveats: Vec<ChurnInquiryCaveat>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct FileChurn {
-    pub commits_30d: u32,
-    pub commits_90d: u32,
-    pub commits_180d: u32,
-    pub lines_changed_30d: u32,
-    pub lines_changed_90d: u32,
-    pub lines_changed_180d: u32,
-    pub unique_authors: u32,
-    pub bugfix_commits_90d: u32,
-    /// Sum of exponentially decayed, distinct bugfix commits in 180 days.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub bug_cache_score: f64,
+/// Collection outcome for [`ChurnReceipt`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ChurnCollectionState {
+    Measured,
+    Degraded,
+    Failed {
+        exit_code: Option<i32>,
+        stderr_excerpt: String,
+    },
 }
 
-/// Keyed by file path.
-pub type ChurnIndex = BTreeMap<String, FileChurn>;
+/// Why a bounded `git log` walk was truncated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TruncationReason {
+    Timeout,
+    MaxCommits,
+}
 
+/// Typed factual caveats recorded on [`ChurnReceipt`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum ChurnInquiryCaveat {
+    ShallowHistory,
+    NoRows,
+    GitUnavailable {
+        reason: String,
+    },
+    Truncated {
+        reason: TruncationReason,
+        limit_value: u64,
+        unit: String,
+    },
+    LowClassificationConfidence {
+        bugfix_matched: u32,
+        commits_scanned: u32,
+        bugfix_rate: f64,
+    },
+}
+
+/// Strictly raw Layer A per-file churn observations (present iff
+/// `commits_180d >= 1`). Zero floats, weights, or display thresholds live here.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ChurnHotspot {
-    pub path: String,
-    pub weighted: f64,
-    pub weighted_per_ksloc: f64,
-    pub sloc: u64,
-    pub churn_adjusted_hotspot: f64,
-    /// Ranking score, independent of lint findings.
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub structural_hotspot: f64,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub bug_cache_score: f64,
-    pub commits_90d: u32,
-    pub lines_changed_90d: u32,
-    pub unique_authors: u32,
-    pub bugfix_commits_90d: u32,
+pub struct FileChurnInquiry {
+    pub commits_30d: u32,
+    pub commits_180d: u32,
+    pub bugfix_commits_30d: u32,
+    pub bugfix_commits_180d: u32,
+    /// Up to 64 most recent touches in the 180d window, newest-first:
+    /// `[age_secs, commit_lag, files_touched]` (`age_secs` clamped `>= 0`).
+    pub touches: Vec<[u32; 3]>,
+    pub recent_commits: Vec<CommitPointer>,
 }
 
-/// Walk the git history over the three windows and build a per-file
-/// churn index. Files outside the user's workspace (dep vendored code,
-/// registry paths) are filtered at call-site against scanned production
-/// source files. All windows use the same HEAD commit and its committer time.
-pub fn collect_churn(repo_root: &std::path::Path) -> Result<ChurnIndex, String> {
-    let mut index: ChurnIndex = ChurnIndex::new();
+/// Concise pointer to a recent commit touching a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommitPointer {
+    pub short_sha: String,
+    pub age_days: u32,
+    pub files_touched: u32,
+}
 
-    let head = Command::new("git")
-        .current_dir(repo_root)
+/// Stateless Layer B activity classification (never persisted in Layer A).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChurnActivityState {
+    Active,
+    Cooling,
+}
+
+impl ChurnInquiry {
+    /// Project typed caveats onto the closed 3-variant legacy [`ChurnCaveat`]
+    /// with precedence `GitUnavailable > ShallowHistory > NoRows`.
+    /// `Truncated` and `LowClassificationConfidence` never project into the
+    /// legacy enum.
+    pub fn primary_legacy_caveat(&self) -> Option<ChurnCaveat> {
+        for caveat in &self.receipt.caveats {
+            if let ChurnInquiryCaveat::GitUnavailable { reason } = caveat {
+                return Some(ChurnCaveat::GitUnavailable {
+                    reason: reason.clone(),
+                });
+            }
+        }
+        if self
+            .receipt
+            .caveats
+            .iter()
+            .any(|c| matches!(c, ChurnInquiryCaveat::ShallowHistory))
+        {
+            return Some(ChurnCaveat::ShallowHistory);
+        }
+        if self
+            .receipt
+            .caveats
+            .iter()
+            .any(|c| matches!(c, ChurnInquiryCaveat::NoRows))
+        {
+            return Some(ChurnCaveat::NoRows);
+        }
+        None
+    }
+}
+
+/// Stateless continuous dual-clock recency mass over raw Layer A touches.
+pub fn active_mass(entry: &FileChurnInquiry) -> f64 {
+    entry
+        .touches
+        .iter()
+        .map(|&[age_secs, lag_k, n_files]| {
+            let fanout = 1.0 / f64::from(n_files.max(1)).sqrt();
+            let time_decay = (-(f64::from(age_secs) / 86_400.0) / DECAY_TAU_TIME_DAYS).exp();
+            let lag_decay = (-(f64::from(lag_k)) / DECAY_TAU_COMMIT_LAG).exp();
+            fanout * time_decay * lag_decay
+        })
+        .filter(|v| v.is_finite())
+        .sum::<f64>()
+        .max(0.0)
+}
+
+/// Stateless two-state activity classification for a live file with
+/// `commits_180d >= 1`.
+pub fn classify_activity(entry: &FileChurnInquiry) -> ChurnActivityState {
+    let window_30d = WINDOW_30D_SECS as u32;
+    if active_mass(entry) >= ACTIVE_MASS_THRESHOLD
+        && entry.touches.iter().any(|&[age_secs, _, n_files]| {
+            age_secs <= window_30d && n_files < FOCUSED_COMMIT_MAX_FILES
+        })
+    {
+        ChurnActivityState::Active
+    } else {
+        ChurnActivityState::Cooling
+    }
+}
+
+/// Collect single-pass bounded git-churn observations for live scanned Rust
+/// files under `workspace_root`.
+pub fn collect_churn_inquiry(
+    workspace_root: &Path,
+    scanned_paths: &BTreeSet<String>,
+) -> ChurnInquiry {
+    collect_churn_inquiry_with_limits(
+        workspace_root,
+        scanned_paths,
+        MAX_COMMITS_SCANNED,
+        GIT_LOG_TIMEOUT,
+    )
+}
+
+fn collect_churn_inquiry_with_limits(
+    workspace_root: &Path,
+    scanned_paths: &BTreeSet<String>,
+    max_commits: usize,
+    timeout: Duration,
+) -> ChurnInquiry {
+    let probe = match probe_git_repo(workspace_root) {
+        Ok(p) => p,
+        Err(err) => {
+            return failed_inquiry(
+                String::new(),
+                false,
+                None,
+                None,
+                err.exit_code,
+                err.stderr_excerpt,
+                err.reason,
+            );
+        }
+    };
+
+    let head = match resolve_head(workspace_root) {
+        HeadResolution::Resolved(head) => head,
+        HeadResolution::Unborn => {
+            let mut caveats = Vec::new();
+            if probe.is_shallow {
+                caveats.push(ChurnInquiryCaveat::ShallowHistory);
+            }
+            caveats.push(ChurnInquiryCaveat::NoRows);
+            let state = if probe.is_shallow {
+                ChurnCollectionState::Degraded
+            } else {
+                ChurnCollectionState::Measured
+            };
+            return ChurnInquiry {
+                schema_version: CHURN_INQUIRY_SCHEMA_VERSION,
+                receipt: ChurnReceipt {
+                    state,
+                    workspace_prefix: probe.workspace_prefix,
+                    head_sha: None,
+                    head_committer_time: None,
+                    oldest_commit_time: None,
+                    history_span_days: None,
+                    is_shallow: probe.is_shallow,
+                    commits_scanned: 0,
+                    invalid_timestamp_commits: 0,
+                    clock_skew_commits: 0,
+                    unmatched_churn_paths: 0,
+                    bugfix_matched_commits: 0,
+                    bugfix_rate: 0.0,
+                    caveats,
+                },
+                files: BTreeMap::new(),
+            };
+        }
+        HeadResolution::Failed(err) => {
+            return failed_inquiry(
+                probe.workspace_prefix,
+                probe.is_shallow,
+                None,
+                None,
+                err.exit_code,
+                err.stderr_excerpt,
+                err.reason,
+            );
+        }
+    };
+
+    let normalized_scanned: BTreeSet<String> = scanned_paths
+        .iter()
+        .map(|p| crate::path_identity::normalize(p))
+        .collect();
+
+    let since_epoch = head.committer_time - (180 + CLOCK_SKEW_BUFFER_DAYS) * SECONDS_PER_DAY;
+    let since_arg = format!("--since=@{since_epoch}");
+    let max_count_arg = format!("--max-count={}", max_commits.saturating_add(1));
+
+    let mut cmd = Command::new("git");
+    cmd.current_dir(workspace_root)
+        .args([
+            "log",
+            "--no-merges",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            &since_arg,
+            &max_count_arg,
+            LOG_FORMAT,
+            &head.sha,
+            "--",
+            ":(top)*.rs",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    run_bounded_git_log(
+        cmd,
+        &probe,
+        &head,
+        &normalized_scanned,
+        max_commits,
+        timeout,
+    )
+}
+
+struct GitProbe {
+    workspace_prefix: String,
+    is_shallow: bool,
+}
+
+struct HeadInfo {
+    sha: String,
+    committer_time: i64,
+}
+
+struct GitError {
+    exit_code: Option<i32>,
+    stderr_excerpt: String,
+    reason: String,
+}
+
+enum HeadResolution {
+    Resolved(HeadInfo),
+    Unborn,
+    Failed(GitError),
+}
+
+fn probe_git_repo(workspace_root: &Path) -> Result<GitProbe, GitError> {
+    let output = Command::new("git")
+        .current_dir(workspace_root)
+        .args([
+            "rev-parse",
+            "--is-inside-work-tree",
+            "--show-toplevel",
+            "--show-prefix",
+            "--is-shallow-repository",
+        ])
+        .output()
+        .map_err(|e| GitError {
+            exit_code: None,
+            stderr_excerpt: String::new(),
+            reason: format!("git rev-parse spawn failed: {e}"),
+        })?;
+
+    let stderr_excerpt = truncate_stderr_bytes(&output.stderr);
+    if !output.status.success() {
+        let reason = if stderr_excerpt.is_empty() {
+            format!("git rev-parse exited {}", output.status)
+        } else {
+            stderr_excerpt.clone()
+        };
+        return Err(GitError {
+            exit_code: output.status.code(),
+            stderr_excerpt,
+            reason,
+        });
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut lines = stdout.lines();
+    let inside = lines.next().unwrap_or("").trim();
+    let git_toplevel = lines.next().unwrap_or("").trim();
+    let raw_prefix = lines.next().unwrap_or("");
+    let shallow_raw = lines.next().unwrap_or("").trim();
+
+    if !inside.eq_ignore_ascii_case("true") {
+        return Err(GitError {
+            exit_code: output.status.code(),
+            stderr_excerpt,
+            reason: "workspace is not inside a git work tree".to_owned(),
+        });
+    }
+
+    let is_shallow = if shallow_raw.eq_ignore_ascii_case("true") {
+        true
+    } else if shallow_raw.eq_ignore_ascii_case("false") {
+        false
+    } else {
+        return Err(GitError {
+            exit_code: output.status.code(),
+            stderr_excerpt,
+            reason: format!("unexpected --is-shallow-repository output: {shallow_raw:?}"),
+        });
+    };
+
+    let workspace_prefix = resolve_workspace_prefix(raw_prefix, git_toplevel, workspace_root);
+    Ok(GitProbe {
+        workspace_prefix,
+        is_shallow,
+    })
+}
+
+fn normalize_workspace_prefix(raw: &str) -> String {
+    let replaced = raw.replace('\\', "/");
+    let trimmed = replaced
+        .trim_matches(['\r', '\n'])
+        .trim_start_matches("./")
+        .trim_start_matches('/');
+    let trimmed = trimmed.trim_end_matches('/');
+    if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("{trimmed}/")
+    }
+}
+
+fn resolve_workspace_prefix(raw_prefix: &str, git_toplevel: &str, workspace_root: &Path) -> String {
+    let normalized = normalize_workspace_prefix(raw_prefix);
+    if !normalized.is_empty() {
+        return normalized;
+    }
+    if git_toplevel.is_empty() {
+        return String::new();
+    }
+    if let (Ok(canon_top), Ok(canon_ws)) = (
+        std::fs::canonicalize(git_toplevel),
+        std::fs::canonicalize(workspace_root),
+    ) {
+        if let Ok(rel) = canon_ws.strip_prefix(&canon_top) {
+            return normalize_workspace_prefix(&rel.to_string_lossy());
+        }
+    }
+    String::new()
+}
+
+fn resolve_head(workspace_root: &Path) -> HeadResolution {
+    let output = match Command::new("git")
+        .current_dir(workspace_root)
         .args(["show", "-s", "--format=%H%x00%ct", "HEAD"])
         .output()
-        .map_err(|e| format!("git show HEAD failed: {e}"))?;
-    if !head.status.success() {
-        return Err(format!(
-            "git show HEAD exited {}: {}",
-            head.status,
-            String::from_utf8_lossy(&head.stderr)
-        ));
-    }
-    let head = String::from_utf8_lossy(&head.stdout);
-    let (head_id, head_time) = head
-        .trim()
-        .split_once('\0')
-        .ok_or("git show HEAD omitted commit id or committer time")?;
-    let head_time: i64 = head_time
-        .parse()
-        .map_err(|e| format!("invalid HEAD committer time: {e}"))?;
-
-    for (window_days, key) in [
-        (30u32, ChurnWindow::D30),
-        (90u32, ChurnWindow::D90),
-        (180u32, ChurnWindow::D180),
-    ] {
-        let since = format!(
-            "--since-as-filter=@{}",
-            head_time - i64::from(window_days) * SECONDS_PER_DAY
-        );
-        let output = Command::new("git")
-            .current_dir(repo_root)
-            .args(["log", &since, "--numstat", "-z", LOG_FORMAT, head_id])
-            .output()
-            .map_err(|e| format!("git log failed: {e}"))?;
-        if !output.status.success() {
-            return Err(format!(
-                "git log exited {}: {}",
-                output.status,
-                String::from_utf8_lossy(&output.stderr)
-            ));
+    {
+        Ok(out) => out,
+        Err(e) => {
+            return HeadResolution::Failed(GitError {
+                exit_code: None,
+                stderr_excerpt: String::new(),
+                reason: format!("git show HEAD spawn failed: {e}"),
+            });
         }
+    };
+
+    if output.status.success() {
         let stdout = String::from_utf8_lossy(&output.stdout);
-        merge_log(&mut index, &stdout, key, head_time);
+        let trimmed = stdout.trim_end_matches(['\r', '\n']);
+        let Some((sha, ct_str)) = trimmed.split_once('\0') else {
+            return HeadResolution::Failed(GitError {
+                exit_code: output.status.code(),
+                stderr_excerpt: truncate_stderr_bytes(&output.stderr),
+                reason: "git show HEAD omitted commit sha or committer time".to_owned(),
+            });
+        };
+        let Ok(committer_time) = ct_str.trim().parse::<i64>() else {
+            return HeadResolution::Failed(GitError {
+                exit_code: output.status.code(),
+                stderr_excerpt: truncate_stderr_bytes(&output.stderr),
+                reason: format!("invalid HEAD committer time: {ct_str:?}"),
+            });
+        };
+        return HeadResolution::Resolved(HeadInfo {
+            sha: sha.trim().to_owned(),
+            committer_time,
+        });
     }
 
-    Ok(index)
-}
+    if is_unborn_head(workspace_root) {
+        return HeadResolution::Unborn;
+    }
 
-#[derive(Debug, Clone, Copy)]
-enum ChurnWindow {
-    D30,
-    D90,
-    D180,
-}
-
-struct CommitContext<'a> {
-    commit: &'a str,
-    commit_time: i64,
-    author: Option<String>,
-    is_bugfix: bool,
-}
-
-fn parse_commit_header<'a>(
-    fields: &mut std::str::Split<'a, char>,
-    head_time: i64,
-) -> (CommitContext<'a>, &'a str) {
-    let commit = fields.next().unwrap_or("");
-    let commit_time = fields
-        .next()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(head_time);
-    let display_name = fields.next().unwrap_or("").trim();
-    let email = fields.next().unwrap_or("").trim();
-    let subject_and_record = fields.next().unwrap_or("");
-    let (subject, record) = subject_and_record
-        .split_once('\n')
-        .unwrap_or((subject_and_record, ""));
-    let author = Some(if email.is_empty() {
-        if display_name.is_empty() {
-            "name:<unknown-author>".to_string()
-        } else {
-            format!("name:{}", display_name.to_lowercase())
-        }
+    let stderr_excerpt = truncate_stderr_bytes(&output.stderr);
+    let reason = if stderr_excerpt.is_empty() {
+        format!("git show HEAD exited {}", output.status)
     } else {
-        format!("email:{}", email.to_ascii_lowercase())
+        stderr_excerpt.clone()
+    };
+    HeadResolution::Failed(GitError {
+        exit_code: output.status.code(),
+        stderr_excerpt,
+        reason,
+    })
+}
+
+fn is_unborn_head(workspace_root: &Path) -> bool {
+    let sym = Command::new("git")
+        .current_dir(workspace_root)
+        .args(["symbolic-ref", "-q", "HEAD"])
+        .output();
+    let Ok(sym) = sym else {
+        return false;
+    };
+    if !sym.status.success() {
+        return false;
+    }
+    let verify = Command::new("git")
+        .current_dir(workspace_root)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output();
+    matches!(verify, Ok(out) if !out.status.success())
+}
+
+fn run_bounded_git_log(
+    mut cmd: Command,
+    probe: &GitProbe,
+    head: &HeadInfo,
+    scanned_paths: &BTreeSet<String>,
+    max_commits: usize,
+    timeout: Duration,
+) -> ChurnInquiry {
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            return failed_inquiry(
+                probe.workspace_prefix.clone(),
+                probe.is_shallow,
+                Some(head.sha.clone()),
+                Some(head.committer_time),
+                None,
+                String::new(),
+                format!("git log spawn failed: {e}"),
+            );
+        }
+    };
+
+    let Some(stdout) = child.stdout.take() else {
+        let reason = match terminate_child(&mut child) {
+            Some(note) => format!("git log stdout pipe unavailable ({note})"),
+            None => "git log stdout pipe unavailable".to_owned(),
+        };
+        return failed_inquiry(
+            probe.workspace_prefix.clone(),
+            probe.is_shallow,
+            Some(head.sha.clone()),
+            Some(head.committer_time),
+            None,
+            String::new(),
+            reason,
+        );
+    };
+    let Some(stderr) = child.stderr.take() else {
+        let reason = match terminate_child(&mut child) {
+            Some(note) => format!("git log stderr pipe unavailable ({note})"),
+            None => "git log stderr pipe unavailable".to_owned(),
+        };
+        return failed_inquiry(
+            probe.workspace_prefix.clone(),
+            probe.is_shallow,
+            Some(head.sha.clone()),
+            Some(head.committer_time),
+            None,
+            String::new(),
+            reason,
+        );
+    };
+
+    let workspace_prefix_owned = probe.workspace_prefix.clone();
+    let scanned_owned = scanned_paths.clone();
+    let head_time = head.committer_time;
+
+    let stderr_handle = std::thread::spawn(move || drain_bounded_stderr(stderr));
+    let stdout_handle = std::thread::spawn(move || {
+        parse_log_stream(
+            stdout,
+            head_time,
+            &workspace_prefix_owned,
+            &scanned_owned,
+            max_commits,
+        )
     });
-    let ctx = CommitContext {
-        commit,
-        commit_time,
-        author,
-        is_bugfix: is_bugfix_subject(subject),
-    };
-    (ctx, record)
+
+    let wait_outcome = wait_child_with_timeout(&mut child, timeout);
+    let parsed_res = stdout_handle.join();
+    let stderr_excerpt = stderr_handle.join().unwrap_or_default();
+
+    match wait_outcome {
+        WaitOutcome::TimedOut(cleanup_note) => timeout_inquiry(probe, head, timeout, cleanup_note),
+        WaitOutcome::WaitError(err, cleanup_note) => {
+            let reason = match cleanup_note {
+                Some(note) => format!("git log wait failed: {err} ({note})"),
+                None => format!("git log wait failed: {err}"),
+            };
+            failed_inquiry(
+                probe.workspace_prefix.clone(),
+                probe.is_shallow,
+                Some(head.sha.clone()),
+                Some(head.committer_time),
+                None,
+                stderr_excerpt,
+                reason,
+            )
+        }
+        WaitOutcome::Exited(status) => {
+            if !status.success() {
+                let reason = if stderr_excerpt.is_empty() {
+                    format!("git log exited {status}")
+                } else {
+                    stderr_excerpt.clone()
+                };
+                return failed_inquiry(
+                    probe.workspace_prefix.clone(),
+                    probe.is_shallow,
+                    Some(head.sha.clone()),
+                    Some(head.committer_time),
+                    status.code(),
+                    stderr_excerpt,
+                    reason,
+                );
+            }
+            let parsed = match parsed_res {
+                Ok(Ok(acc)) => acc,
+                Ok(Err(io_err)) => {
+                    return failed_inquiry(
+                        probe.workspace_prefix.clone(),
+                        probe.is_shallow,
+                        Some(head.sha.clone()),
+                        Some(head.committer_time),
+                        status.code(),
+                        stderr_excerpt,
+                        format!("git log stdout read failed: {io_err}"),
+                    );
+                }
+                Err(_) => {
+                    return failed_inquiry(
+                        probe.workspace_prefix.clone(),
+                        probe.is_shallow,
+                        Some(head.sha.clone()),
+                        Some(head.committer_time),
+                        status.code(),
+                        stderr_excerpt,
+                        "git log parser thread panicked".to_owned(),
+                    );
+                }
+            };
+            finalize_inquiry(probe, head, parsed, max_commits)
+        }
+    }
 }
 
-struct FileTouch {
-    path: String,
-    first_touch: bool,
-    delta: u32,
+enum WaitOutcome {
+    Exited(std::process::ExitStatus),
+    TimedOut(Option<String>),
+    WaitError(std::io::Error, Option<String>),
 }
 
-struct ChurnWindowMerge {
-    window: ChurnWindow,
+fn terminate_child(child: &mut Child) -> Option<String> {
+    let mut notes = Vec::new();
+    if let Err(err) = child.kill() {
+        if err.kind() != std::io::ErrorKind::InvalidInput {
+            notes.push(format!("kill failed: {err}"));
+        }
+    }
+    if let Err(err) = child.wait() {
+        notes.push(format!("reap failed: {err}"));
+    }
+    if notes.is_empty() {
+        None
+    } else {
+        Some(notes.join("; "))
+    }
+}
+
+fn wait_child_with_timeout(child: &mut Child, timeout: Duration) -> WaitOutcome {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return WaitOutcome::Exited(status),
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let cleanup_note = terminate_child(child);
+                    return WaitOutcome::TimedOut(cleanup_note);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(err) => {
+                let cleanup_note = terminate_child(child);
+                return WaitOutcome::WaitError(err, cleanup_note);
+            }
+        }
+    }
+}
+
+fn drain_bounded_stderr<R: Read>(mut reader: R) -> String {
+    let mut kept = Vec::new();
+    let mut chunk = [0u8; 1_024];
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                if kept.len() < MAX_STDERR_BYTES {
+                    let take = (MAX_STDERR_BYTES - kept.len()).min(n);
+                    kept.extend_from_slice(&chunk[..take]);
+                }
+            }
+        }
+    }
+    String::from_utf8_lossy(&kept).trim().to_owned()
+}
+
+fn truncate_stderr_bytes(bytes: &[u8]) -> String {
+    let take = bytes.len().min(MAX_STDERR_BYTES);
+    String::from_utf8_lossy(&bytes[..take]).trim().to_owned()
+}
+
+#[derive(Default)]
+struct StreamAccumulator {
+    files: BTreeMap<String, FileChurnInquiry>,
+    commits_scanned: u32,
+    oldest_commit_time: Option<i64>,
+    invalid_timestamp_commits: u32,
+    clock_skew_commits: u32,
+    unmatched_churn_paths: u32,
+    bugfix_matched_commits: u32,
+    truncated_max_commits: bool,
+}
+
+#[derive(Default)]
+struct PendingCommit {
+    active: bool,
+    sha: String,
+    ct_raw: String,
+    subject: String,
+    files: BTreeSet<String>,
+}
+
+#[derive(Clone, Copy)]
+enum ParseState {
+    Paths { first: bool },
+    ExpectSha,
+    ExpectTime,
+    ExpectSubject,
+}
+
+fn parse_log_stream<R: Read>(
+    reader: R,
     head_time: i64,
-    authors_by_file: BTreeMap<String, BTreeSet<String>>,
-}
+    workspace_prefix: &str,
+    scanned_paths: &BTreeSet<String>,
+    max_commits: usize,
+) -> std::io::Result<StreamAccumulator> {
+    let mut buf_reader = BufReader::new(reader);
+    let mut token_buf: Vec<u8> = Vec::with_capacity(256);
+    let mut acc = StreamAccumulator::default();
+    let mut pending = PendingCommit::default();
+    let mut state = ParseState::Paths { first: false };
+    let mut raw_commits_seen: usize = 0;
 
-impl ChurnWindowMerge {
-    fn record(&mut self, entry: &mut FileChurn, touch: FileTouch, ctx: &CommitContext<'_>) {
-        match self.window {
-            ChurnWindow::D30 => {
-                entry.commits_30d += u32::from(touch.first_touch);
-                entry.lines_changed_30d += touch.delta;
+    loop {
+        token_buf.clear();
+        let bytes_read = buf_reader.read_until(0, &mut token_buf)?;
+        if bytes_read == 0 {
+            break;
+        }
+        if token_buf.last() == Some(&0) {
+            token_buf.pop();
+        }
+        let token = token_buf.as_slice();
+
+        match state {
+            ParseState::ExpectSha => {
+                pending.sha = String::from_utf8_lossy(token).into_owned();
+                state = ParseState::ExpectTime;
             }
-            ChurnWindow::D90 => {
-                entry.commits_90d += u32::from(touch.first_touch);
-                entry.lines_changed_90d += touch.delta;
-                if ctx.is_bugfix && touch.first_touch {
-                    entry.bugfix_commits_90d += 1;
-                }
+            ParseState::ExpectTime => {
+                pending.ct_raw = String::from_utf8_lossy(token).into_owned();
+                state = ParseState::ExpectSubject;
             }
-            ChurnWindow::D180 => {
-                entry.commits_180d += u32::from(touch.first_touch);
-                entry.lines_changed_180d += touch.delta;
-                if ctx.is_bugfix && touch.first_touch {
-                    entry.bug_cache_score +=
-                        bug_cache_contribution(self.head_time, ctx.commit_time);
+            ParseState::ExpectSubject => {
+                pending.subject = String::from_utf8_lossy(token).into_owned();
+                state = ParseState::Paths { first: true };
+            }
+            ParseState::Paths { first } => {
+                if token.is_empty() {
+                    continue;
                 }
-                if let Some(email) = ctx.author.as_ref() {
-                    self.authors_by_file
-                        .entry(touch.path)
-                        .or_default()
-                        .insert(email.clone());
+                if token == COMMIT_MARKER {
+                    flush_pending_commit(
+                        &mut acc,
+                        &mut pending,
+                        head_time,
+                        workspace_prefix,
+                        scanned_paths,
+                    );
+                    raw_commits_seen += 1;
+                    if raw_commits_seen > max_commits {
+                        acc.truncated_max_commits = true;
+                        // Drain remaining stdout to EOF so git exits cleanly without SIGPIPE.
+                        std::io::copy(&mut buf_reader, &mut std::io::sink())?;
+                        return Ok(acc);
+                    }
+                    pending.active = true;
+                    state = ParseState::ExpectSha;
+                    continue;
+                }
+                if !pending.active {
+                    continue;
+                }
+                let path_bytes = if first {
+                    token.strip_prefix(b"\n").unwrap_or(token)
+                } else {
+                    token
+                };
+                state = ParseState::Paths { first: false };
+                if !path_bytes.is_empty() {
+                    let decoded = String::from_utf8_lossy(path_bytes);
+                    pending.files.insert(decoded.replace('\\', "/"));
                 }
             }
         }
     }
-}
 
-fn merge_log(index: &mut ChurnIndex, stdout: &str, window: ChurnWindow, head_time: i64) {
-    let mut ctx = CommitContext {
-        commit: "",
-        commit_time: head_time,
-        author: None,
-        is_bugfix: false,
-    };
-    let mut seen_commit_files = BTreeSet::new();
-    let mut merge = ChurnWindowMerge {
-        window,
+    flush_pending_commit(
+        &mut acc,
+        &mut pending,
         head_time,
-        authors_by_file: BTreeMap::new(),
+        workspace_prefix,
+        scanned_paths,
+    );
+    Ok(acc)
+}
+
+fn flush_pending_commit(
+    acc: &mut StreamAccumulator,
+    pending: &mut PendingCommit,
+    head_time: i64,
+    workspace_prefix: &str,
+    scanned_paths: &BTreeSet<String>,
+) {
+    if !pending.active {
+        return;
+    }
+    pending.active = false;
+    let sha = std::mem::take(&mut pending.sha);
+    let ct_raw = std::mem::take(&mut pending.ct_raw);
+    let subject = std::mem::take(&mut pending.subject);
+    let commit_files = std::mem::take(&mut pending.files);
+
+    let Ok(commit_time) = ct_raw.trim().parse::<i64>() else {
+        acc.invalid_timestamp_commits += 1;
+        return;
     };
 
-    let mut fields = stdout.split('\0');
-    while let Some(raw_record) = fields.next() {
-        let record = if raw_record == "__HEUR_COMMIT__" {
-            let (next_ctx, first_record) = parse_commit_header(&mut fields, head_time);
-            ctx = next_ctx;
-            first_record
-        } else {
-            raw_record
-        };
-        let mut parts = record.splitn(3, '\t');
-        let added = parts.next().and_then(|s| s.parse::<u32>().ok());
-        let removed = parts.next().and_then(|s| s.parse::<u32>().ok());
-        let Some(path) = parts.next() else { continue };
-        let path = if path.is_empty() {
-            let Some(_old) = fields.next() else { break };
-            let Some(new) = fields.next() else { break };
-            new
-        } else {
-            path
-        };
-        if path.is_empty() {
-            continue;
-        }
-        let (Some(added), Some(removed)) = (added, removed) else {
-            continue;
-        };
-        let norm = crate::path_identity::normalize(path);
-        let first_touch = seen_commit_files.insert((ctx.commit, norm.clone()));
-        let entry = index.entry(norm.clone()).or_default();
-        let touch = FileTouch {
-            path: norm,
-            first_touch,
-            delta: added + removed,
-        };
-        merge.record(entry, touch, &ctx);
+    let age_i128 = i128::from(head_time) - i128::from(commit_time);
+    if age_i128 > i128::from(WINDOW_180D_SECS) {
+        return;
     }
 
-    if matches!(window, ChurnWindow::D180) {
-        for (path, authors) in merge.authors_by_file {
-            if let Some(entry) = index.get_mut(&path) {
-                entry.unique_authors = authors.len() as u32;
+    if commit_files.is_empty() {
+        return;
+    }
+
+    let (clamped_time, age_secs) = if commit_time > head_time {
+        acc.clock_skew_commits += 1;
+        (head_time, 0u64)
+    } else {
+        (commit_time, age_i128 as u64)
+    };
+
+    let k_c = acc.commits_scanned;
+    acc.commits_scanned = acc.commits_scanned.saturating_add(1);
+    acc.oldest_commit_time = Some(match acc.oldest_commit_time {
+        Some(prev) => prev.min(clamped_time),
+        None => clamped_time,
+    });
+
+    let is_bugfix = is_bugfix_subject(&subject);
+    if is_bugfix {
+        acc.bugfix_matched_commits = acc.bugfix_matched_commits.saturating_add(1);
+    }
+
+    let n_files = commit_files.len().min(u32::MAX as usize) as u32;
+    let short_sha: String = sha.chars().take(12).collect();
+    let age_secs_u32 = age_secs.min(u64::from(u32::MAX)) as u32;
+    let age_days = (age_secs / 86_400).min(u64::from(u32::MAX)) as u32;
+    let in_30d = age_secs <= WINDOW_30D_SECS;
+
+    for repo_path in commit_files {
+        let relative = if workspace_prefix.is_empty() {
+            repo_path.as_str()
+        } else {
+            let Some(stripped) = repo_path.strip_prefix(workspace_prefix) else {
+                acc.unmatched_churn_paths = acc.unmatched_churn_paths.saturating_add(1);
+                continue;
+            };
+            stripped
+        };
+        let norm = crate::path_identity::normalize(relative);
+        if !scanned_paths.contains(&norm) {
+            acc.unmatched_churn_paths = acc.unmatched_churn_paths.saturating_add(1);
+            continue;
+        }
+        let entry = acc.files.entry(norm).or_default();
+        entry.commits_180d = entry.commits_180d.saturating_add(1);
+        if in_30d {
+            entry.commits_30d = entry.commits_30d.saturating_add(1);
+        }
+        if is_bugfix {
+            entry.bugfix_commits_180d = entry.bugfix_commits_180d.saturating_add(1);
+            if in_30d {
+                entry.bugfix_commits_30d = entry.bugfix_commits_30d.saturating_add(1);
             }
+        }
+        if entry.touches.len() < MAX_TOUCHES_PER_FILE {
+            entry.touches.push([age_secs_u32, k_c, n_files]);
+        }
+        if entry.recent_commits.len() < MAX_RECENT_COMMITS {
+            entry.recent_commits.push(CommitPointer {
+                short_sha: short_sha.clone(),
+                age_days,
+                files_touched: n_files,
+            });
         }
     }
 }
 
-fn bug_cache_contribution(head_time: i64, commit_time: i64) -> f64 {
-    // Clock skew can place an ancestor after HEAD; treat it as age zero.
-    let age_days = head_time.saturating_sub(commit_time).max(0) as f64 / SECONDS_PER_DAY as f64;
-    (-age_days / BUG_CACHE_TAU_DAYS).exp()
+fn finalize_inquiry(
+    probe: &GitProbe,
+    head: &HeadInfo,
+    acc: StreamAccumulator,
+    max_commits: usize,
+) -> ChurnInquiry {
+    let history_span_days = acc
+        .oldest_commit_time
+        .map(|t| (head.committer_time.saturating_sub(t).max(0) / SECONDS_PER_DAY) as u32);
+    let bugfix_rate = if acc.commits_scanned == 0 {
+        0.0
+    } else {
+        f64::from(acc.bugfix_matched_commits) / f64::from(acc.commits_scanned)
+    };
+
+    let mut caveats = Vec::new();
+    if probe.is_shallow {
+        caveats.push(ChurnInquiryCaveat::ShallowHistory);
+    }
+    if acc.truncated_max_commits {
+        caveats.push(ChurnInquiryCaveat::Truncated {
+            reason: TruncationReason::MaxCommits,
+            limit_value: max_commits as u64,
+            unit: "commits".to_owned(),
+        });
+    }
+    if acc.files.is_empty() {
+        caveats.push(ChurnInquiryCaveat::NoRows);
+    }
+    let smoothed_rate =
+        (f64::from(acc.bugfix_matched_commits) + 1.0) / (f64::from(acc.commits_scanned) + 2.0);
+    if acc.commits_scanned >= LOW_CONFIDENCE_MIN_COMMITS
+        && smoothed_rate < LOW_CONFIDENCE_SMOOTHED_FLOOR
+    {
+        caveats.push(ChurnInquiryCaveat::LowClassificationConfidence {
+            bugfix_matched: acc.bugfix_matched_commits,
+            commits_scanned: acc.commits_scanned,
+            bugfix_rate,
+        });
+    }
+
+    let state = if probe.is_shallow || acc.truncated_max_commits {
+        ChurnCollectionState::Degraded
+    } else {
+        ChurnCollectionState::Measured
+    };
+
+    ChurnInquiry {
+        schema_version: CHURN_INQUIRY_SCHEMA_VERSION,
+        receipt: ChurnReceipt {
+            state,
+            workspace_prefix: probe.workspace_prefix.clone(),
+            head_sha: Some(head.sha.clone()),
+            head_committer_time: Some(head.committer_time),
+            oldest_commit_time: acc.oldest_commit_time,
+            history_span_days,
+            is_shallow: probe.is_shallow,
+            commits_scanned: acc.commits_scanned,
+            invalid_timestamp_commits: acc.invalid_timestamp_commits,
+            clock_skew_commits: acc.clock_skew_commits,
+            unmatched_churn_paths: acc.unmatched_churn_paths,
+            bugfix_matched_commits: acc.bugfix_matched_commits,
+            bugfix_rate,
+            caveats,
+        },
+        files: acc.files,
+    }
+}
+
+fn timeout_inquiry(
+    probe: &GitProbe,
+    head: &HeadInfo,
+    timeout: Duration,
+    cleanup_note: Option<String>,
+) -> ChurnInquiry {
+    let mut caveats = Vec::new();
+    if probe.is_shallow {
+        caveats.push(ChurnInquiryCaveat::ShallowHistory);
+    }
+    caveats.push(ChurnInquiryCaveat::Truncated {
+        reason: TruncationReason::Timeout,
+        limit_value: timeout.as_millis() as u64,
+        unit: "ms".to_owned(),
+    });
+    if let Some(note) = cleanup_note {
+        caveats.push(ChurnInquiryCaveat::GitUnavailable {
+            reason: format!("git log timeout cleanup failed: {note}"),
+        });
+    }
+    caveats.push(ChurnInquiryCaveat::NoRows);
+
+    ChurnInquiry {
+        schema_version: CHURN_INQUIRY_SCHEMA_VERSION,
+        receipt: ChurnReceipt {
+            state: ChurnCollectionState::Degraded,
+            workspace_prefix: probe.workspace_prefix.clone(),
+            head_sha: Some(head.sha.clone()),
+            head_committer_time: Some(head.committer_time),
+            oldest_commit_time: None,
+            history_span_days: None,
+            is_shallow: probe.is_shallow,
+            commits_scanned: 0,
+            invalid_timestamp_commits: 0,
+            clock_skew_commits: 0,
+            unmatched_churn_paths: 0,
+            bugfix_matched_commits: 0,
+            bugfix_rate: 0.0,
+            caveats,
+        },
+        files: BTreeMap::new(),
+    }
+}
+
+fn failed_inquiry(
+    workspace_prefix: String,
+    is_shallow: bool,
+    head_sha: Option<String>,
+    head_committer_time: Option<i64>,
+    exit_code: Option<i32>,
+    stderr_excerpt: String,
+    reason: String,
+) -> ChurnInquiry {
+    ChurnInquiry {
+        schema_version: CHURN_INQUIRY_SCHEMA_VERSION,
+        receipt: ChurnReceipt {
+            state: ChurnCollectionState::Failed {
+                exit_code,
+                stderr_excerpt,
+            },
+            workspace_prefix,
+            head_sha,
+            head_committer_time,
+            oldest_commit_time: None,
+            history_span_days: None,
+            is_shallow,
+            commits_scanned: 0,
+            invalid_timestamp_commits: 0,
+            clock_skew_commits: 0,
+            unmatched_churn_paths: 0,
+            bugfix_matched_commits: 0,
+            bugfix_rate: 0.0,
+            caveats: vec![ChurnInquiryCaveat::GitUnavailable { reason }],
+        },
+        files: BTreeMap::new(),
+    }
 }
 
 fn is_bugfix_subject(subject: &str) -> bool {
-    // Conservative pattern match. Not case-sensitive. Common noise words
-    // ("prefix", "suffix") are excluded to avoid false positives on
-    // conventional-commit-style messages ("fix(foo):", "fixup!",
-    // "revert...").
+    // Word-boundary ASCII token match (case-insensitive). Common noise words
+    // ("prefix", "suffix") are excluded, and `"fixup!"` does NOT match as a
+    // bugfix because `"u"` is ASCII alphabetic (whereas `"fix:"` and
+    // `"fix(foo):"` match because `:` and `(` are non-alphabetic).
     let lc = subject.to_ascii_lowercase();
     let tokens = ["fix", "bug", "revert", "regression", "hotfix"];
     tokens.iter().any(|t| {
-        // word boundary on either side — cheap-n-cheerful
         lc.match_indices(t).any(|(idx, _)| {
             let before_ok = idx == 0 || !lc.as_bytes()[idx - 1].is_ascii_alphabetic();
             let after = idx + t.len();
@@ -380,704 +1114,578 @@ fn is_bugfix_subject(subject: &str) -> bool {
     })
 }
 
-/// Lint-independent structural score: commit frequency × size × bug cache.
-pub fn structural_hotspot(commits_90d: u32, sloc: u64, bug_cache_score: f64) -> f64 {
-    f64::from(commits_90d) * (1.0 + sloc as f64).log10() * (1.0 + bug_cache_score)
-}
-
-/// Rank scanned production source files by structural hotspot descending,
-/// breaking ties by path. `per_file` includes the full scanned SLOC population,
-/// including files without findings. Require positive SLOC and churn data;
-/// exclude test, example and bench paths using the semantic corpus classifier.
-pub fn rank_hotspots(
-    per_file: &[crate::metrics::rollup::FileMetrics],
-    churn: &ChurnIndex,
-    limit: usize,
-) -> Vec<ChurnHotspot> {
-    let mut out: Vec<ChurnHotspot> = Vec::new();
-    for f in per_file {
-        if f.sloc == 0 || super::semantic::corpus::classify_by_path(&f.path).is_some() {
-            continue;
-        }
-        let Some(c) = churn.get(&f.path) else {
-            continue;
-        };
-        let lines = c.lines_changed_90d as f64;
-        let authors = c.unique_authors as f64;
-        let score = f.weighted_per_ksloc * (1.0 + lines).ln() * (1.0 + authors).ln();
-        out.push(ChurnHotspot {
-            path: f.path.clone(),
-            weighted: f.weighted,
-            weighted_per_ksloc: f.weighted_per_ksloc,
-            sloc: f.sloc,
-            churn_adjusted_hotspot: score,
-            structural_hotspot: structural_hotspot(c.commits_90d, f.sloc, c.bug_cache_score),
-            bug_cache_score: c.bug_cache_score,
-            commits_90d: c.commits_90d,
-            lines_changed_90d: c.lines_changed_90d,
-            unique_authors: c.unique_authors,
-            bugfix_commits_90d: c.bugfix_commits_90d,
-        });
-    }
-    out.sort_by(|a, b| {
-        b.structural_hotspot
-            .partial_cmp(&a.structural_hotspot)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| a.path.cmp(&b.path))
-    });
-    out.truncate(limit);
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::io::Cursor;
 
-    #[test]
-    fn bug_cache_decays_from_head_committer_time() {
-        let head = 200 * SECONDS_PER_DAY;
-        let log = format!(
-            "__HEUR_COMMIT__\0a\0{head}\0Ada\0ada@example.com\0fix now\n1\t0\tsrc/lib.rs\0\0\
-             __HEUR_COMMIT__\0b\0{}\0Ada\0ada@example.com\0fix older\n1\t0\tsrc/lib.rs\0\0\
-             __HEUR_COMMIT__\0c\0{}\0Ada\0ada@example.com\0fix oldest\n1\t0\tsrc/lib.rs\0",
-            head - 60 * SECONDS_PER_DAY,
-            head - 120 * SECONDS_PER_DAY,
-        );
-        let mut index = ChurnIndex::new();
-        merge_log(&mut index, &log, ChurnWindow::D180, head);
-        let expected = 1.0 + (-1.0_f64).exp() + (-2.0_f64).exp();
-        assert!((index["src/lib.rs"].bug_cache_score - expected).abs() < 1e-12);
-
-        // Advancing the reference HEAD by 60 days decays every term by e^-1.
-        let mut later = ChurnIndex::new();
-        merge_log(
-            &mut later,
-            &log,
-            ChurnWindow::D180,
-            head + 60 * SECONDS_PER_DAY,
-        );
-        assert!((later["src/lib.rs"].bug_cache_score - expected * (-1.0_f64).exp()).abs() < 1e-12);
-        assert_eq!(bug_cache_contribution(head, head + 1), 1.0);
+    fn git(dir: &Path, args: &[&str], env: &[(&str, &str)]) {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(dir)
+            .args(args)
+            .env("GIT_AUTHOR_NAME", "Tester")
+            .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+            .env("GIT_COMMITTER_NAME", "Tester")
+            .env("GIT_COMMITTER_EMAIL", "tester@example.com");
+        for (k, v) in env {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().expect("spawn git");
         assert!(
-            (bug_cache_contribution(head, head - SECONDS_PER_DAY / 2)
-                - (-0.5 / BUG_CACHE_TAU_DAYS).exp())
-            .abs()
-                < 1e-12
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
         );
     }
 
-    #[test]
-    fn bug_cache_counts_distinct_commits_once_per_file() {
-        let log = "__HEUR_COMMIT__\0a\x000\0Ada\0ada@example.com\0fix parser\n\
-                   1\t0\tsrc/a.rs\0\
-                   1\t0\tsrc/./a.rs\0\
-                   1\t0\tsrc/b.rs\0\0\
-                   __HEUR_COMMIT__\0a\x000\0Ada\0ada@example.com\0fix parser\n1\t0\tsrc/a.rs\0\0\
-                   __HEUR_COMMIT__\0b\x000\0Ada\0ada@example.com\0fix again\n1\t0\tsrc/a.rs\0\0\
-                   __HEUR_COMMIT__\0c\x000\0Ada\0ada@example.com\0refactor\n1\t0\tsrc/a.rs\0";
-        let mut index = ChurnIndex::new();
-        for window in [ChurnWindow::D30, ChurnWindow::D90, ChurnWindow::D180] {
-            merge_log(&mut index, log, window, 0);
-        }
-        assert_eq!(index["src/a.rs"].bug_cache_score, 2.0);
-        assert_eq!(index["src/b.rs"].bug_cache_score, 1.0);
-        assert_eq!(index["src/a.rs"].commits_90d, 3);
-        assert_eq!(index["src/a.rs"].bugfix_commits_90d, 2);
+    fn init_repo(dir: &Path) {
+        git(dir, &["init", "-b", "main"], &[]);
+        git(dir, &["config", "commit.gpgsign", "false"], &[]);
     }
 
-    #[test]
-    fn structural_score_uses_commits_size_and_bug_cache() {
-        assert_eq!(structural_hotspot(5, 99, 0.5), 15.0);
-        assert_eq!(structural_hotspot(0, 99, 2.0), 0.0);
-        assert_eq!(structural_hotspot(5, 0, 2.0), 0.0);
-    }
-
-    #[test]
-    fn ranking_includes_clean_scanned_files_and_breaks_ties_by_path() {
-        use crate::metrics::rollup::{rollup_by_file, SlocIndex};
-        let mut sloc = SlocIndex::new();
-        for path in ["src/b.rs", "src/a.rs", "src/dirty.rs", "src/no_churn.rs"] {
-            sloc.insert(path, 99);
-        }
-        let mut per_file = rollup_by_file(&[], &sloc);
-        let dirty = per_file
-            .iter_mut()
-            .find(|f| f.path == "src/dirty.rs")
-            .unwrap();
-        dirty.count = 1;
-        dirty.weighted = 10.0;
-        dirty.weighted_per_ksloc = 10.0 / 0.099;
-        let churn = [
-            (
-                "src/b.rs".into(),
-                FileChurn {
-                    commits_90d: 10,
-                    ..Default::default()
-                },
-            ),
-            (
-                "src/a.rs".into(),
-                FileChurn {
-                    commits_90d: 10,
-                    ..Default::default()
-                },
-            ),
-            (
-                "src/dirty.rs".into(),
-                FileChurn {
-                    commits_180d: 1,
-                    ..Default::default()
-                },
-            ),
-            // Churn alone must not introduce an unscanned source file.
-            (
-                "src/unscanned.rs".into(),
-                FileChurn {
-                    commits_90d: 100,
-                    ..Default::default()
-                },
-            ),
-        ]
-        .into_iter()
-        .collect();
-        let ranked = rank_hotspots(&per_file, &churn, 10);
-        assert_eq!(
-            ranked.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(),
-            ["src/a.rs", "src/b.rs", "src/dirty.rs"]
-        );
-        assert_eq!(ranked[0].weighted, 0.0);
-        assert_eq!(ranked[0].churn_adjusted_hotspot, 0.0);
-        assert_eq!(ranked[0].structural_hotspot, 20.0);
-        assert_eq!(rank_hotspots(&per_file, &churn, 1).len(), 1);
-        assert!(rank_hotspots(&per_file, &churn, 0).is_empty());
-    }
-
-    #[test]
-    fn ranking_excludes_nonproduction_and_zero_sloc_files() {
-        use crate::metrics::rollup::{rollup_by_file, SlocIndex};
-        let mut sloc = SlocIndex::new();
-        let mut churn = ChurnIndex::new();
-        for path in [
-            "src/lib.rs",
-            "src/empty.rs",
-            "tests/api.rs",
-            "src/tests/unit.rs",
-            "src/parser_tests.rs",
-            "src/test_parser.rs",
-            "crate/benches/speed.rs",
-            "crate/examples/demo.rs",
-            "bench.rs",
-            "fixtures/demo/src/lib.rs",
-        ] {
-            sloc.insert(path, if path == "src/empty.rs" { 0 } else { 99 });
-            churn.insert(
-                path.into(),
-                FileChurn {
-                    commits_90d: 10,
-                    ..Default::default()
-                },
-            );
-        }
-        let ranked = rank_hotspots(&rollup_by_file(&[], &sloc), &churn, 10);
-        assert_eq!(ranked.len(), 1);
-        assert_eq!(ranked[0].path, "src/lib.rs");
-    }
-
-    #[test]
-    fn ranking_uses_bug_cache_instead_of_legacy_risk_score() {
-        use crate::metrics::rollup::FileMetrics;
-        let files = [
-            FileMetrics {
-                path: "a.rs".into(),
-                sloc: 99,
-                weighted_per_ksloc: 1000.0,
-                ..Default::default()
-            },
-            FileMetrics {
-                path: "b.rs".into(),
-                sloc: 99,
-                ..Default::default()
-            },
-        ];
-        let churn = [
-            (
-                "a.rs".into(),
-                FileChurn {
-                    commits_90d: 10,
-                    lines_changed_90d: 100,
-                    unique_authors: 2,
-                    ..Default::default()
-                },
-            ),
-            (
-                "b.rs".into(),
-                FileChurn {
-                    commits_90d: 5,
-                    bug_cache_score: 2.0,
-                    ..Default::default()
-                },
-            ),
-        ]
-        .into_iter()
-        .collect();
-        let ranked = rank_hotspots(&files, &churn, 10);
-        assert_eq!(ranked[0].path, "b.rs");
-        assert_eq!(ranked[0].structural_hotspot, 30.0);
-        assert_eq!(ranked[0].bug_cache_score, 2.0);
-        assert!(ranked[1].churn_adjusted_hotspot > ranked[0].churn_adjusted_hotspot);
-    }
-
-    #[test]
-    fn new_scores_default_when_reading_older_artifacts() {
-        let old = ChurnHotspot::default();
-        let json = serde_json::to_string(&old).unwrap();
-        assert!(!json.contains("structural_hotspot"));
-        assert!(!json.contains("bug_cache_score"));
-        let parsed: ChurnHotspot = serde_json::from_str(&json).unwrap();
-        assert_eq!(parsed, old);
-        let mut value = serde_json::to_value(FileChurn::default()).unwrap();
-        assert!(value.get("bug_cache_score").is_none());
-        assert_eq!(
-            serde_json::from_value::<FileChurn>(value.clone())
-                .unwrap()
-                .bug_cache_score,
-            0.0
-        );
-        value["bug_cache_score"] = 0.5.into();
-        assert_eq!(
-            serde_json::from_value::<FileChurn>(value)
-                .unwrap()
-                .bug_cache_score,
-            0.5
-        );
-    }
-
-    #[test]
-    fn dated_git_history_ranks_clean_hotspots_relative_to_head() {
-        use crate::metrics::rollup::{rollup_by_file, SlocIndex};
-
-        const HEAD_TIME: i64 = 1_600_000_000; // Fixed historical time, independent of test day.
-        fn git(root: &Path, age_days: i64, args: &[&str]) {
-            let date = format!("@{} +0000", HEAD_TIME - age_days * SECONDS_PER_DAY);
-            let out = Command::new("git")
-                .current_dir(root)
-                .args([
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "core.hooksPath=/dev/null",
-                ])
-                .args(args)
-                // Deliberately different author time: only committer time defines age.
-                .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
-                .env("GIT_COMMITTER_DATE", date)
-                .output()
-                .unwrap();
-            assert!(
-                out.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&out.stderr)
-            );
-        }
-        fn commit(root: &Path, age: i64, subject: &str, paths: &[&str]) {
-            for path in paths {
-                std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
-                let mut source = std::fs::read_to_string(root.join(path)).unwrap_or_default();
-                let _ = std::fmt::Write::write_fmt(
-                    &mut source,
-                    format_args!("fn change_{age}() {{}}\n"),
-                );
-                std::fs::write(root.join(path), source).unwrap();
+    fn commit_files(dir: &Path, files: &[(&str, &str)], message: &str, epoch: i64) {
+        for (rel, body) in files {
+            let path = dir.join(rel);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
             }
-            git(root, age, &["add", "."]);
-            git(root, age, &["commit", "--allow-empty", "-qm", subject]);
+            fs::write(&path, body).unwrap();
+            git(dir, &["add", rel], &[]);
         }
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        git(root, 200, &["init", "-q"]);
-        git(root, 200, &["config", "user.name", "Churn Test"]);
-        git(root, 200, &["config", "user.email", "churn@example.com"]);
-        commit(root, 200, "fix ancient code", &["src/ancient.rs"]);
-        commit(root, 120, "fix warm code", &["src/warm.rs"]);
-        commit(root, 100, "add cold code", &["src/cold.rs"]);
-        commit(root, 91, "fix warm code again", &["src/warm.rs"]);
-        commit(
-            root,
-            60,
-            "fix shared defect",
-            &["src/hot.rs", "src/warm.rs"],
-        );
-        commit(root, 30, "extend hot code", &["src/hot.rs"]);
-        commit(
-            root,
-            10,
-            "fix hot code",
-            &[
-                "src/hot.rs",
-                "tests/api.rs",
-                "benches/speed.rs",
-                "examples/demo.rs",
-            ],
-        );
-        commit(root, 0, "empty HEAD anchors scan time", &[]);
-
-        let churn = collect_churn(root).unwrap();
-        let hot = &churn["src/hot.rs"];
-        assert_eq!(hot.commits_30d, 2);
-        assert_eq!(hot.commits_90d, 3);
-        assert_eq!(hot.commits_180d, 3);
-        assert_eq!(hot.bugfix_commits_90d, 2);
-        let hot_cache = (-1.0_f64).exp() + (-10.0_f64 / 60.0).exp();
-        assert!((hot.bug_cache_score - hot_cache).abs() < 1e-12);
-        let warm = &churn["src/warm.rs"];
-        assert_eq!(warm.commits_90d, 1);
-        assert_eq!(warm.commits_180d, 3);
-        assert!(
-            (warm.bug_cache_score
-                - ((-2.0_f64).exp() + (-91.0_f64 / 60.0).exp() + (-1.0_f64).exp()))
-            .abs()
-                < 1e-12
-        );
-        assert_eq!(churn["src/cold.rs"].commits_90d, 0);
-        assert_eq!(churn["src/cold.rs"].bug_cache_score, 0.0);
-        assert!(!churn.contains_key("src/ancient.rs"));
-
-        let mut sloc = SlocIndex::new();
-        for path in [
-            "src/hot.rs",
-            "src/warm.rs",
-            "src/cold.rs",
-            "src/ancient.rs",
-            "tests/api.rs",
-            "benches/speed.rs",
-            "examples/demo.rs",
-        ] {
-            sloc.insert(
-                path,
-                crate::sloc::count_sloc(&std::fs::read_to_string(root.join(path)).unwrap()) as u64,
-            );
-        }
-        let mut files = rollup_by_file(&[], &sloc);
-        let cold = files.iter_mut().find(|f| f.path == "src/cold.rs").unwrap();
-        cold.count = 1;
-        cold.weighted = 100.0;
-        cold.weighted_per_ksloc = 100_000.0;
-        let ranked = rank_hotspots(&files, &churn, 10);
-        assert_eq!(
-            ranked.iter().map(|h| h.path.as_str()).collect::<Vec<_>>(),
-            ["src/hot.rs", "src/warm.rs", "src/cold.rs"]
-        );
-        assert_eq!(ranked[0].weighted, 0.0);
-        assert!(
-            (ranked[0].structural_hotspot - 3.0 * 4.0_f64.log10() * (1.0 + hot_cache)).abs()
-                < 1e-12
-        );
-        // Rescanning the same historical HEAD produces identical scores and order.
-        assert_eq!(
-            ranked,
-            rank_hotspots(&files, &collect_churn(root).unwrap(), 10)
-        );
-    }
-
-    #[test]
-    fn bugfix_subject_tokens_match_word_boundaries() {
-        assert!(is_bugfix_subject("fix: handle null"));
-        assert!(is_bugfix_subject("Revert \"something\""));
-        assert!(is_bugfix_subject("hotfix for oncall"));
-        assert!(!is_bugfix_subject("refactoring")); // "fac" not a token
-        assert!(!is_bugfix_subject("prefixes are cool")); // "prefix" contains "fix" mid-word
-    }
-
-    #[test]
-    fn bugfix_subject_checks_later_occurrences() {
-        for subject in [
-            "prefix cleanup: fix panic",
-            "Fix: thing",
-            "hotfix the build",
-            "revert x",
-            "fixture update; bug in y",
-        ] {
-            assert!(is_bugfix_subject(subject), "{subject}");
-        }
-        for subject in [
-            "fixture update",
-            "prefix only",
-            "debugging output",
-            "suffix",
-        ] {
-            assert!(!is_bugfix_subject(subject), "{subject}");
-        }
-    }
-
-    #[test]
-    fn rename_paths_resolve_to_destination() {
-        for (old, destination) in [
-            ("src/old.rs", "src/new.rs"),
-            ("prefix/old/suffix", "prefix/new/suffix"),
-            ("a/x.rs", "b/x.rs"),
-            ("src/a.rs", "src/sub/a.rs"),
-            ("src/sub/a.rs", "src/a.rs"),
-            ("old.rs", "new.rs"),
-            ("src/{x}.rs", "src/{y}.rs"),
-            ("d/{a}/f.rs", "d/{b}/f.rs"),
-            ("a => b.rs", "c.rs"),
-        ] {
-            let log = format!(
-                "__HEUR_COMMIT__\0commit1\x000\0Ada\0ada@example.com\0rename\n1\t2\t\0{old}\0{destination}\0"
-            );
-            let mut index = ChurnIndex::new();
-            merge_log(&mut index, &log, ChurnWindow::D90, 0);
-            assert_eq!(index.keys().collect::<Vec<_>>(), vec![destination], "{old}");
-            assert_eq!(index[destination].lines_changed_90d, 3);
-        }
-    }
-
-    #[test]
-    fn merge_log_records_rename_under_destination_path() {
-        let log = "__HEUR_COMMIT__\0commit2\x000\0Ada\0ada@example.com\0fix renamed parser\n3\t4\t\0src/old.rs\0src/new.rs\0\0\
-                   __HEUR_COMMIT__\0commit3\x000\0Grace\0grace@example.com\0original parser\n8\t1\tsrc/old.rs\0";
-        let mut index = ChurnIndex::new();
-        for window in [ChurnWindow::D30, ChurnWindow::D90, ChurnWindow::D180] {
-            merge_log(&mut index, log, window, 0);
-        }
-        let churn = &index["src/new.rs"];
-        assert_eq!(churn.commits_30d, 1);
-        assert_eq!(churn.commits_90d, 1);
-        assert_eq!(churn.commits_180d, 1);
-        assert_eq!(churn.lines_changed_30d, 7);
-        assert_eq!(churn.lines_changed_90d, 7);
-        assert_eq!(churn.lines_changed_180d, 7);
-        assert_eq!(churn.bugfix_commits_90d, 1);
-        assert_eq!(churn.unique_authors, 1);
-        assert_eq!(index["src/old.rs"].lines_changed_90d, 9);
-        assert_eq!(index.len(), 2);
-    }
-
-    #[test]
-    fn merge_log_preserves_literal_paths_and_skips_binary_renames() {
-        let log = "__HEUR_COMMIT__\0commit4\x000\0Ada\0ada@example.com\0empty commit\0\
-                   __HEUR_COMMIT__\0commit5\x000\0Ada\0ada@example.com\0fix paths\n\
-                   -\t-\t\0old.bin\0new.bin\0\
-                   2\t3\ta => b.rs\0\
-                   4\t1\tsrc/{literal}.rs\0\
-                   1\t0\t odd\tname\n.rs \0";
-        let mut index = ChurnIndex::new();
-        merge_log(&mut index, log, ChurnWindow::D90, 0);
-        assert_eq!(
-            index.keys().map(String::as_str).collect::<Vec<_>>(),
-            vec![" odd\tname\n.rs ", "a => b.rs", "src/{literal}.rs"]
-        );
-        assert_eq!(index["a => b.rs"].lines_changed_90d, 5);
-        assert_eq!(index["src/{literal}.rs"].lines_changed_90d, 5);
-        assert_eq!(index[" odd\tname\n.rs "].lines_changed_90d, 1);
-        assert_eq!(index["a => b.rs"].bugfix_commits_90d, 1);
-    }
-
-    #[test]
-    fn collect_churn_tracks_literal_paths_and_edited_rename() {
-        fn git(dir: &Path, args: &[&str]) {
-            let output = Command::new("git")
-                .args([
-                    "-c",
-                    "commit.gpgsign=false",
-                    "-c",
-                    "core.hooksPath=/dev/null",
-                ])
-                .args(args)
-                .current_dir(dir)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-
-        let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        git(root, &["init", "-q"]);
-        git(root, &["config", "user.name", "Churn Test"]);
-        git(root, &["config", "user.email", "churn@example.com"]);
-        git(root, &["config", "diff.renames", "true"]);
-        std::fs::create_dir(root.join("src")).unwrap();
-        let original: String = (0..10).map(|n| format!("line {n}\n")).collect();
-        std::fs::write(root.join("src/{x}.rs"), &original).unwrap();
-        git(root, &["add", "."]);
-        git(root, &["commit", "-qm", "plain commit"]);
-
-        git(root, &["mv", "src/{x}.rs", "src/{y}.rs"]);
-        std::fs::write(
-            root.join("src/{y}.rs"),
-            original.replace("line 9\n", "edited 9\n"),
-        )
-        .unwrap();
-        git(root, &["add", "."]);
-        git(root, &["commit", "-qm", "fix renamed file"]);
-
-        std::fs::write(root.join("a => b.rs"), "new\nfile\n").unwrap();
-        git(root, &["add", "."]);
-        git(root, &["commit", "-qm", "arrow path"]);
-        git(root, &["commit", "--allow-empty", "-qm", "empty commit"]);
-
-        let index = collect_churn(root).unwrap();
-        assert_eq!(
-            index.keys().map(String::as_str).collect::<Vec<_>>(),
-            vec!["a => b.rs", "src/{x}.rs", "src/{y}.rs"]
-        );
-        for (path, lines, bugfixes) in [
-            ("a => b.rs", 2, 0),
-            ("src/{x}.rs", 10, 0),
-            ("src/{y}.rs", 2, 1),
-        ] {
-            let churn = &index[path];
-            assert_eq!(churn.commits_30d, 1, "{path}");
-            assert_eq!(churn.commits_90d, 1, "{path}");
-            assert_eq!(churn.commits_180d, 1, "{path}");
-            assert_eq!(churn.lines_changed_30d, lines, "{path}");
-            assert_eq!(churn.lines_changed_90d, lines, "{path}");
-            assert_eq!(churn.lines_changed_180d, lines, "{path}");
-            assert_eq!(churn.bugfix_commits_90d, bugfixes, "{path}");
-            assert_eq!(churn.unique_authors, 1, "{path}");
-        }
-    }
-
-    #[test]
-    fn commit_header_keeps_full_author_separate_from_subject() {
-        let log =
-            "__HEUR_COMMIT__\0commit6\x000\0Alex Smith\0alex@example.com\0refactor parser\n1\t2\tsrc/lib.rs\0\0\
-                   __HEUR_COMMIT__\0commit7\x000\0Alex Jones\0jones@example.com\0fix parser\n3\t4\tsrc/lib.rs\0";
-        let mut index = ChurnIndex::new();
-        merge_log(&mut index, log, ChurnWindow::D90, 0);
-        merge_log(&mut index, log, ChurnWindow::D180, 0);
-        let churn = &index["src/lib.rs"];
-        assert_eq!(churn.unique_authors, 2);
-        assert_eq!(churn.bugfix_commits_90d, 1);
-    }
-
-    #[test]
-    fn he1010_unique_authors_key_on_email_not_display_name() {
-        let log = "__HEUR_COMMIT__\0commit8\x000\0Alice\0alice@example.com\0first\n1\t2\tsrc/lib.rs\0\0\
-                   __HEUR_COMMIT__\0commit9\x000\0Alice Smith\0alice@example.com\0second\n3\t4\tsrc/lib.rs\0";
-        let mut index = ChurnIndex::new();
-        merge_log(&mut index, log, ChurnWindow::D180, 0);
-        assert_eq!(index["src/lib.rs"].commits_180d, 2);
-        assert_eq!(index["src/lib.rs"].unique_authors, 1);
-    }
-
-    #[test]
-    fn empty_author_emails_fall_back_to_distinct_display_names() {
-        use crate::metrics::rollup::FileMetrics;
-
-        // Synthetic parser input: Git's author validation does not reliably
-        // permit creating empty-email commits, but historical log text can omit
-        // that field and merge_log explicitly accepts it.
-        let log = "__HEUR_COMMIT__\0commit10\x000\0Ada\0\0change one\n1\t2\tsrc/lib.rs\0\0\
-                   __HEUR_COMMIT__\0commit11\x000\0Grace\0\0change two\n3\t4\tsrc/lib.rs\0";
-        let mut index = ChurnIndex::new();
-        merge_log(&mut index, log, ChurnWindow::D90, 0);
-        merge_log(&mut index, log, ChurnWindow::D180, 0);
-        assert_eq!(index["src/lib.rs"].unique_authors, 2);
-
-        let ranked = rank_hotspots(
-            &[FileMetrics {
-                path: "src/lib.rs".into(),
-                weighted: 10.0,
-                weighted_per_ksloc: 5.0,
-                sloc: 100,
-                ..Default::default()
-            }],
-            &index,
-            10,
-        );
-        assert_eq!(ranked.len(), 1);
-        assert!(ranked[0].churn_adjusted_hotspot > 0.0);
-    }
-
-    #[test]
-    fn collect_churn_applies_mailmap_identity() {
-        use std::fs;
-        use std::process::Command;
-
-        fn git(dir: &Path, args: &[&str]) {
-            let output = Command::new("git")
-                .args(args)
-                .current_dir(dir)
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "git {args:?}: {}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
-
-        let tmp = tempfile::tempdir().unwrap();
-        git(tmp.path(), &["init", "-q"]);
-        git(tmp.path(), &["config", "user.name", "Alias"]);
-        git(tmp.path(), &["config", "user.email", "alias@example.com"]);
-        fs::write(tmp.path().join("tracked.rs"), "one\n").unwrap();
-        git(tmp.path(), &["add", "."]);
-        git(tmp.path(), &["commit", "-qm", "fix parser"]);
-
-        git(tmp.path(), &["config", "user.name", "Canonical"]);
+        let date = format!("{epoch} +0000");
         git(
-            tmp.path(),
-            &["config", "user.email", "canonical@example.com"],
+            dir,
+            &["commit", "-m", message],
+            &[("GIT_AUTHOR_DATE", &date), ("GIT_COMMITTER_DATE", &date)],
         );
-        fs::write(tmp.path().join("tracked.rs"), "one\ntwo\n").unwrap();
-        fs::write(
-            tmp.path().join(".mailmap"),
-            "Canonical <canonical@example.com> Alias <alias@example.com>\n",
-        )
-        .unwrap();
-        git(tmp.path(), &["add", "."]);
-        git(tmp.path(), &["commit", "-qm", "second change"]);
-
-        let index = collect_churn(tmp.path()).unwrap();
-        let churn = &index["tracked.rs"];
-        assert_eq!(churn.commits_180d, 2, "both commits must contribute churn");
-        assert_eq!(churn.unique_authors, 1, ".mailmap must collapse aliases");
-        assert_eq!(churn.bugfix_commits_90d, 1);
     }
 
     #[test]
-    fn bug_word_in_author_name_does_not_mark_subject_as_bugfix() {
-        let log = "__HEUR_COMMIT__\0commit12\x000\0Bob Bug\0bob@example.com\0refactor parser\n1\t2\tsrc/lib.rs\0";
-        let mut index = ChurnIndex::new();
-        merge_log(&mut index, log, ChurnWindow::D90, 0);
-        assert_eq!(index["src/lib.rs"].bugfix_commits_90d, 0);
+    fn historically_hot_file_with_two_today_commits_classifies_active() {
+        let mut historical_only = FileChurnInquiry {
+            commits_30d: 0,
+            commits_180d: 20,
+            ..Default::default()
+        };
+        for lag in 200u32..220 {
+            historical_only.touches.push([45 * 86_400, lag, 1]);
+        }
+        let cooled_mass = active_mass(&historical_only);
+        assert!(
+            cooled_mass > 0.08 && cooled_mass < 0.12,
+            "expected ~0.099 residual mass, got {cooled_mass}"
+        );
+        assert_eq!(
+            classify_activity(&historical_only),
+            ChurnActivityState::Cooling
+        );
+
+        let mut revived = historical_only;
+        revived.commits_30d = 2;
+        revived.commits_180d = 22;
+        revived.touches.insert(0, [0, 1, 1]);
+        revived.touches.insert(0, [0, 0, 1]);
+        let revived_mass = active_mass(&revived);
+        assert!(
+            (revived_mass - 2.089).abs() < 0.02,
+            "expected ~2.089 active mass, got {revived_mass}"
+        );
+        assert_eq!(classify_activity(&revived), ChurnActivityState::Active);
     }
 
-    /// F699 — empty index → `NoRows` caveat regardless of repo
-    /// state. Pure logic; doesn't shell out to git in this branch.
     #[test]
-    fn detect_caveat_returns_no_rows_for_empty_index() {
-        let idx = ChurnIndex::new();
-        // Use a known-non-existent path so `is_shallow_repository`
-        // also fails gracefully (returns false).
-        let caveat = detect_caveat(Path::new("/tmp/heur-no-repo"), &idx);
-        assert_eq!(caveat, Some(ChurnCaveat::NoRows));
+    fn five_file_commit_today_active_while_bulk_sweeps_cool() {
+        let five_file = FileChurnInquiry {
+            commits_30d: 1,
+            commits_180d: 1,
+            touches: vec![[0, 0, 5]],
+            ..Default::default()
+        };
+        assert!((active_mass(&five_file) - 1.0 / 5.0_f64.sqrt()).abs() < 1e-9);
+        assert_eq!(classify_activity(&five_file), ChurnActivityState::Active);
+
+        let sweep_50 = FileChurnInquiry {
+            commits_30d: 1,
+            commits_180d: 1,
+            touches: vec![[0, 0, 50]],
+            ..Default::default()
+        };
+        assert!((active_mass(&sweep_50) - 1.0 / 50.0_f64.sqrt()).abs() < 1e-9);
+        assert_eq!(classify_activity(&sweep_50), ChurnActivityState::Cooling);
+
+        let sweep_500 = FileChurnInquiry {
+            commits_30d: 1,
+            commits_180d: 1,
+            touches: vec![[0, 0, 500]],
+            ..Default::default()
+        };
+        assert!((active_mass(&sweep_500) - 1.0 / 500.0_f64.sqrt()).abs() < 1e-9);
+        assert_eq!(classify_activity(&sweep_500), ChurnActivityState::Cooling);
     }
 
-    /// F699 — non-empty index AND non-shallow repo → no caveat.
-    /// The shallow-repo probe falls through to `false` when the
-    /// directory isn't a git repo at all.
     #[test]
-    fn detect_caveat_returns_none_when_index_populated_and_not_shallow() {
-        let mut idx = ChurnIndex::new();
-        idx.insert("foo.rs".into(), FileChurn::default());
-        let dir = tempfile::tempdir().unwrap();
-        // A missing child cannot inherit the checkout's git repository.
-        let caveat = detect_caveat(&dir.path().join("not-a-repo"), &idx);
-        assert_eq!(caveat, None);
+    fn cooldown_after_30d_and_high_commit_lag() {
+        let older_than_30d = FileChurnInquiry {
+            commits_30d: 0,
+            commits_180d: 3,
+            touches: vec![
+                [31 * 86_400, 0, 1],
+                [32 * 86_400, 1, 1],
+                [33 * 86_400, 2, 1],
+            ],
+            ..Default::default()
+        };
+        assert!(active_mass(&older_than_30d) > 0.15);
+        assert_eq!(
+            classify_activity(&older_than_30d),
+            ChurnActivityState::Cooling
+        );
+
+        let low_cadence_20d = FileChurnInquiry {
+            commits_30d: 1,
+            commits_180d: 1,
+            touches: vec![[20 * 86_400, 10, 1]],
+            ..Default::default()
+        };
+        let high_tempo_20d = FileChurnInquiry {
+            commits_30d: 1,
+            commits_180d: 1,
+            touches: vec![[20 * 86_400, 500, 1]],
+            ..Default::default()
+        };
+        assert!(active_mass(&low_cadence_20d) > 0.20);
+        assert_eq!(
+            classify_activity(&low_cadence_20d),
+            ChurnActivityState::Active
+        );
+        assert!(active_mass(&high_tempo_20d) < 0.005);
+        assert_eq!(
+            classify_activity(&high_tempo_20d),
+            ChurnActivityState::Cooling
+        );
     }
 
-    /// F699 — `ChurnCaveat` round-trips through serde with the
-    /// internally tagged shape (`{"kind": "no_rows"}` etc.).
     #[test]
-    fn churn_caveat_round_trips_via_serde() {
+    fn subdirectory_sibling_sweep_and_symlink_prefix_normalization() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        init_repo(&repo);
+
+        let base = 1_700_000_000i64;
+        // Commit 1: focused edit inside crates/pkg/src/lib.rs.
+        commit_files(
+            &repo,
+            &[
+                ("crates/pkg/src/lib.rs", "pub fn a() {}\n"),
+                ("crates/pkg-extra/src/lib.rs", "pub fn e() {}\n"),
+            ],
+            "feat: initial",
+            base,
+        );
+
+        // Commit 2: repo-wide sweep touching crates/pkg/src/lib.rs + 55 sibling .rs files.
+        let mut sweep_files: Vec<(String, String)> = vec![(
+            "crates/pkg/src/lib.rs".into(),
+            "pub fn a() { /* fmt */ }\n".into(),
+        )];
+        for i in 0..55 {
+            sweep_files.push((
+                format!("crates/pkg-extra/src/f{i}.rs"),
+                format!("pub fn f{i}() {{}}\n"),
+            ));
+        }
+        let sweep_refs: Vec<(&str, &str)> = sweep_files
+            .iter()
+            .map(|(p, b)| (p.as_str(), b.as_str()))
+            .collect();
+        commit_files(&repo, &sweep_refs, "style: cargo fmt", base + 86_400);
+
+        let scanned: BTreeSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
+        let pkg_dir = repo.join("crates/pkg");
+
+        // Also test through a symlinked path to ensure prefix & root stay accurate.
+        #[cfg(unix)]
+        let query_dir = {
+            let link = tmp.path().join("pkg-link");
+            std::os::unix::fs::symlink(&pkg_dir, &link).unwrap();
+            link
+        };
+        #[cfg(not(unix))]
+        let query_dir = pkg_dir.clone();
+
+        let inq = collect_churn_inquiry(&query_dir, &scanned);
+        assert_eq!(inq.receipt.state, ChurnCollectionState::Measured);
+        assert_eq!(inq.receipt.workspace_prefix, "crates/pkg/");
+        assert_eq!(inq.files.len(), 1);
+        let entry = &inq.files["src/lib.rs"];
+        assert_eq!(entry.commits_180d, 2);
+        // Newest touch is the 56-file repo-wide sweep, attenuated by sibling crate files.
+        assert_eq!(entry.touches[0], [0, 0, 56]);
+        // Older touch is the 2-file commit (pkg + pkg-extra); pkg-extra never leaked into files.
+        assert_eq!(entry.touches[1], [86_400, 1, 2]);
+        assert!(inq.receipt.unmatched_churn_paths >= 56);
+        assert!(!inq.files.contains_key("extra/src/lib.rs"));
+
+        // Zero host-local absolute paths in serialized ChurnReceipt.
+        let json = serde_json::to_string(&inq.receipt).unwrap();
+        let tmp_str = tmp.path().to_string_lossy();
+        assert!(!json.contains(tmp_str.as_ref()), "leaked host path: {json}");
+    }
+
+    #[test]
+    fn nul_framing_handles_newlines_empty_tokens_empty_subject_and_non_utf8() {
+        let head = 1_700_000_000i64;
+        let mut stream = Vec::new();
+        // Commit 1: empty subject, filename containing an embedded newline, trailing empty NUL.
+        stream.extend_from_slice(b"__HEUR_COMMIT__\0");
+        stream.extend_from_slice(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\0");
+        stream.extend_from_slice(format!("{head}\0").as_bytes());
+        stream.extend_from_slice(b"\0"); // empty subject
+        stream.extend_from_slice(b"\nsrc/line\nbreak.rs\0");
+        stream.extend_from_slice(b"src/bad_\xff_name.rs\0");
+        stream.extend_from_slice(b"\0");
+        // Commit 2: normal path after empty inter-commit token.
+        stream.extend_from_slice(b"__HEUR_COMMIT__\0");
+        stream.extend_from_slice(b"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\0");
+        stream.extend_from_slice(format!("{}\0", head - 86_400).as_bytes());
+        stream.extend_from_slice(b"fix: bug\0");
+        stream.extend_from_slice(b"\nsrc/clean.rs\0");
+        stream.extend_from_slice(b"\0");
+
+        let bad_lossy = String::from_utf8_lossy(b"src/bad_\xff_name.rs").into_owned();
+        let scanned: BTreeSet<String> = [
+            "src/line\nbreak.rs".to_owned(),
+            bad_lossy.clone(),
+            "src/clean.rs".to_owned(),
+        ]
+        .into_iter()
+        .collect();
+
+        let acc = parse_log_stream(Cursor::new(stream), head, "", &scanned, 5_000).unwrap();
+        assert_eq!(acc.commits_scanned, 2);
+        assert_eq!(acc.files["src/line\nbreak.rs"].commits_30d, 1);
+        assert_eq!(acc.files["src/line\nbreak.rs"].touches[0], [0, 0, 2]);
+        assert_eq!(acc.files[&bad_lossy].commits_30d, 1);
+        assert_eq!(acc.files["src/clean.rs"].bugfix_commits_30d, 1);
+        assert_eq!(acc.files["src/clean.rs"].touches[0], [86_400, 1, 1]);
+    }
+
+    #[test]
+    fn unborn_head_returns_measured_no_rows() {
+        let tmp = tempfile::tempdir().unwrap();
+        init_repo(tmp.path());
+        let scanned: BTreeSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
+        let inq = collect_churn_inquiry(tmp.path(), &scanned);
+        assert_eq!(inq.receipt.state, ChurnCollectionState::Measured);
+        assert_eq!(inq.receipt.head_sha, None);
+        assert_eq!(inq.receipt.head_committer_time, None);
+        assert!(inq.files.is_empty());
+        assert_eq!(inq.receipt.caveats, vec![ChurnInquiryCaveat::NoRows]);
+        assert_eq!(inq.primary_legacy_caveat(), Some(ChurnCaveat::NoRows));
+    }
+
+    #[test]
+    fn non_git_directory_persists_failed_git_unavailable_receipt() {
+        let tmp = tempfile::tempdir().unwrap();
+        let scanned: BTreeSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
+        let inq = collect_churn_inquiry(tmp.path(), &scanned);
+        assert!(matches!(
+            inq.receipt.state,
+            ChurnCollectionState::Failed { .. }
+        ));
+        assert!(inq.files.is_empty());
+        assert!(matches!(
+            inq.receipt.caveats.as_slice(),
+            [ChurnInquiryCaveat::GitUnavailable { .. }]
+        ));
+        assert!(matches!(
+            inq.primary_legacy_caveat(),
+            Some(ChurnCaveat::GitUnavailable { .. })
+        ));
+    }
+
+    #[test]
+    fn max_commits_truncation_drains_stdout_without_sigpipe() {
+        let tmp = tempfile::tempdir().unwrap();
+        init_repo(tmp.path());
+        let base = 1_700_000_000i64;
+        for i in 0..4 {
+            commit_files(
+                tmp.path(),
+                &[("src/lib.rs", &format!("pub const N: usize = {i};\n"))],
+                &format!("feat: commit {i}"),
+                base + i * 3_600,
+            );
+        }
+        let scanned: BTreeSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
+        let inq =
+            collect_churn_inquiry_with_limits(tmp.path(), &scanned, 2, Duration::from_secs(5));
+        assert_eq!(inq.receipt.state, ChurnCollectionState::Degraded);
+        assert_eq!(inq.receipt.commits_scanned, 2);
+        assert_eq!(inq.files["src/lib.rs"].commits_180d, 2);
+        assert!(inq.receipt.caveats.iter().any(|c| matches!(
+            c,
+            ChurnInquiryCaveat::Truncated {
+                reason: TruncationReason::MaxCommits,
+                limit_value: 2,
+                unit,
+            } if unit == "commits"
+        )));
+        assert_eq!(inq.primary_legacy_caveat(), None);
+    }
+
+    #[test]
+    fn timeout_truncation_discards_partial_files_deterministically() {
+        let probe = GitProbe {
+            workspace_prefix: String::new(),
+            is_shallow: false,
+        };
+        let head = HeadInfo {
+            sha: "0123456789abcdef0123456789abcdef01234567".to_owned(),
+            committer_time: 1_700_000_000,
+        };
+        let scanned: BTreeSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
+        let mut cmd = Command::new("sh");
+        cmd.args([
+            "-c",
+            "printf '__HEUR_COMMIT__\\00123456789abcdef\\01700000000\\0feat\\0\\nsrc/lib.rs\\0'; sleep 5",
+        ])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+        let inq = run_bounded_git_log(
+            cmd,
+            &probe,
+            &head,
+            &scanned,
+            5_000,
+            Duration::from_millis(80),
+        );
+        assert_eq!(inq.receipt.state, ChurnCollectionState::Degraded);
+        assert!(inq.files.is_empty(), "partial files must be discarded");
+        assert_eq!(inq.receipt.commits_scanned, 0);
+        assert!(inq.receipt.caveats.iter().any(|c| matches!(
+            c,
+            ChurnInquiryCaveat::Truncated {
+                reason: TruncationReason::Timeout,
+                unit,
+                ..
+            } if unit == "ms"
+        )));
+        assert!(inq
+            .receipt
+            .caveats
+            .iter()
+            .any(|c| matches!(c, ChurnInquiryCaveat::NoRows)));
+    }
+
+    #[test]
+    fn oldest_commit_history_span_invalid_timestamps_and_clock_skew() {
+        let head = 1_700_000_000i64;
+        let mut stream = Vec::new();
+        // Commit 1: invalid timestamp -> skipped, increments invalid_timestamp_commits.
+        stream.extend_from_slice(
+            b"__HEUR_COMMIT__\x00111111111111111111111111\x00not-a-num\x00fix: bad\x00\nsrc/lib.rs\x00\x00",
+        );
+        // Commit 2: future clock skew (+1000s) -> clamped to head, age_secs = 0.
+        stream.extend_from_slice(
+            format!(
+                "__HEUR_COMMIT__\x00222222222222222222222222\x00{}\x00feat: future\x00\nsrc/lib.rs\x00\x00",
+                head + 1_000
+            )
+            .as_bytes(),
+        );
+        // Commit 3: 10 days ago.
+        stream.extend_from_slice(
+            format!(
+                "__HEUR_COMMIT__\x00333333333333333333333333\x00{}\x00feat: old\x00\nsrc/lib.rs\x00\x00",
+                head - 10 * SECONDS_PER_DAY
+            )
+            .as_bytes(),
+        );
+        // Commit 4: 185 days ago (within 14d --since buffer, outside 180d cutoff) -> skipped.
+        stream.extend_from_slice(
+            format!(
+                "__HEUR_COMMIT__\x00444444444444444444444444\x00{}\x00feat: ancient\x00\nsrc/lib.rs\x00\x00",
+                head - 185 * SECONDS_PER_DAY
+            )
+            .as_bytes(),
+        );
+
+        let scanned: BTreeSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
+        let acc = parse_log_stream(Cursor::new(stream), head, "", &scanned, 5_000).unwrap();
+        let probe = GitProbe {
+            workspace_prefix: String::new(),
+            is_shallow: false,
+        };
+        let head_info = HeadInfo {
+            sha: "222222222222222222222222".to_owned(),
+            committer_time: head,
+        };
+        let inq = finalize_inquiry(&probe, &head_info, acc, 5_000);
+        assert_eq!(inq.receipt.invalid_timestamp_commits, 1);
+        assert_eq!(inq.receipt.clock_skew_commits, 1);
+        assert_eq!(inq.receipt.commits_scanned, 2);
+        assert_eq!(
+            inq.receipt.oldest_commit_time,
+            Some(head - 10 * SECONDS_PER_DAY)
+        );
+        assert_eq!(inq.receipt.history_span_days, Some(10));
+        assert_eq!(inq.files["src/lib.rs"].touches[0], [0, 0, 1]);
+        assert_eq!(inq.files["src/lib.rs"].touches[1], [10 * 86_400, 1, 1]);
+    }
+
+    #[test]
+    fn primary_legacy_caveat_precedence_and_exclusions() {
+        let mk = |caveats: Vec<ChurnInquiryCaveat>| ChurnInquiry {
+            schema_version: CHURN_INQUIRY_SCHEMA_VERSION,
+            receipt: ChurnReceipt {
+                state: ChurnCollectionState::Degraded,
+                workspace_prefix: String::new(),
+                head_sha: None,
+                head_committer_time: None,
+                oldest_commit_time: None,
+                history_span_days: None,
+                is_shallow: false,
+                commits_scanned: 0,
+                invalid_timestamp_commits: 0,
+                clock_skew_commits: 0,
+                unmatched_churn_paths: 0,
+                bugfix_matched_commits: 0,
+                bugfix_rate: 0.0,
+                caveats,
+            },
+            files: BTreeMap::new(),
+        };
+
+        // GitUnavailable outranks ShallowHistory and NoRows.
+        assert_eq!(
+            mk(vec![
+                ChurnInquiryCaveat::NoRows,
+                ChurnInquiryCaveat::ShallowHistory,
+                ChurnInquiryCaveat::GitUnavailable {
+                    reason: "boom".into()
+                },
+            ])
+            .primary_legacy_caveat(),
+            Some(ChurnCaveat::GitUnavailable {
+                reason: "boom".into()
+            })
+        );
+        // ShallowHistory outranks NoRows.
+        assert_eq!(
+            mk(vec![
+                ChurnInquiryCaveat::NoRows,
+                ChurnInquiryCaveat::ShallowHistory,
+            ])
+            .primary_legacy_caveat(),
+            Some(ChurnCaveat::ShallowHistory)
+        );
+        // Truncated and LowClassificationConfidence never project into legacy ChurnCaveat.
+        assert_eq!(
+            mk(vec![
+                ChurnInquiryCaveat::Truncated {
+                    reason: TruncationReason::MaxCommits,
+                    limit_value: 5_000,
+                    unit: "commits".into(),
+                },
+                ChurnInquiryCaveat::LowClassificationConfidence {
+                    bugfix_matched: 0,
+                    commits_scanned: 60,
+                    bugfix_rate: 0.0,
+                },
+            ])
+            .primary_legacy_caveat(),
+            None
+        );
+    }
+
+    #[test]
+    fn bugfix_subject_excludes_fixup_and_noise_words() {
+        assert!(is_bugfix_subject("fix: handle empty slice"));
+        assert!(is_bugfix_subject("fix(parser): guard overflow"));
+        assert!(is_bugfix_subject("Revert \"feat: broken\""));
+        assert!(is_bugfix_subject("hotfix for race"));
+        assert!(is_bugfix_subject("prevent regression in cache"));
+        assert!(is_bugfix_subject("BUG-42 crash"));
+        assert!(!is_bugfix_subject("fixup! feat: initial"));
+        assert!(!is_bugfix_subject("prefix/suffix cleanup"));
+        assert!(!is_bugfix_subject("ENG-412 refactor parser"));
+    }
+
+    #[test]
+    fn low_classification_confidence_smoothed_floor_boundaries() {
+        let probe = GitProbe {
+            workspace_prefix: String::new(),
+            is_shallow: false,
+        };
+        let head = HeadInfo {
+            sha: "abcdef012345".to_owned(),
+            committer_time: 1_700_000_000,
+        };
+        let eval = |commits_scanned: u32, bugfix_matched: u32| {
+            let mut acc = StreamAccumulator {
+                commits_scanned,
+                bugfix_matched_commits: bugfix_matched,
+                ..Default::default()
+            };
+            acc.files.insert(
+                "src/lib.rs".to_owned(),
+                FileChurnInquiry {
+                    commits_30d: 1,
+                    commits_180d: 1,
+                    touches: vec![[0, 0, 1]],
+                    ..Default::default()
+                },
+            );
+            finalize_inquiry(&probe, &head, acc, 5_000)
+        };
+
+        let has_lcc = |inq: &ChurnInquiry| {
+            inq.receipt
+                .caveats
+                .iter()
+                .any(|c| matches!(c, ChurnInquiryCaveat::LowClassificationConfidence { .. }))
+        };
+
+        // < 50 commits: always silent.
+        assert!(!has_lcc(&eval(49, 0)));
+        // 0/50 -> (1/52 = 0.0192 < 0.04): triggers.
+        assert!(has_lcc(&eval(50, 0)));
+        // 1/50 -> (2/52 = 0.0385 < 0.04): triggers smoothly (no cliff).
+        assert!(has_lcc(&eval(50, 1)));
+        // 3/50 -> (4/52 = 0.0769 >= 0.04): silent.
+        assert!(!has_lcc(&eval(50, 3)));
+    }
+
+    #[test]
+    fn deterministic_pinned_head_rescan_and_legacy_caveat_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        init_repo(tmp.path());
+        let base = 1_700_000_000i64;
+        commit_files(
+            tmp.path(),
+            &[("src/lib.rs", "pub fn a() {}\n")],
+            "fix: initial",
+            base,
+        );
+        commit_files(
+            tmp.path(),
+            &[("src/lib.rs", "pub fn a() { let _ = 1; }\n")],
+            "feat: follow up",
+            base + 86_400,
+        );
+
+        let scanned: BTreeSet<String> = ["src/lib.rs".to_owned()].into_iter().collect();
+        let first = collect_churn_inquiry(tmp.path(), &scanned);
+        let second = collect_churn_inquiry(tmp.path(), &scanned);
+        assert_eq!(first, second);
+        let json = serde_json::to_string(&first).unwrap();
+        assert!(!json.contains(tmp.path().to_string_lossy().as_ref()));
+
         let cases = [
             ChurnCaveat::ShallowHistory,
             ChurnCaveat::NoRows,
@@ -1086,53 +1694,10 @@ mod tests {
             },
         ];
         for c in &cases {
-            let json = serde_json::to_string(c).unwrap();
-            assert!(json.contains("kind"), "missing tag: {json}");
-            let back: ChurnCaveat = serde_json::from_str(&json).unwrap();
-            assert_eq!(*c, back);
+            let encoded = serde_json::to_string(c).unwrap();
+            assert!(encoded.contains("kind"), "missing tag: {encoded}");
+            let decoded: ChurnCaveat = serde_json::from_str(&encoded).unwrap();
+            assert_eq!(*c, decoded);
         }
-    }
-
-    #[test]
-    fn rank_scales_with_churn_and_authors() {
-        use crate::metrics::rollup::FileMetrics;
-        let per_file = vec![
-            FileMetrics {
-                path: "hot.rs".into(),
-                weighted: 100.0,
-                weighted_per_ksloc: 10.0,
-                sloc: 10_000,
-                ..Default::default()
-            },
-            FileMetrics {
-                path: "cold.rs".into(),
-                weighted: 100.0,
-                weighted_per_ksloc: 10.0,
-                sloc: 10_000,
-                ..Default::default()
-            },
-        ];
-        let mut churn = ChurnIndex::new();
-        churn.insert(
-            "hot.rs".into(),
-            FileChurn {
-                commits_90d: 20,
-                lines_changed_90d: 500,
-                unique_authors: 5,
-                ..Default::default()
-            },
-        );
-        churn.insert(
-            "cold.rs".into(),
-            FileChurn {
-                commits_90d: 1,
-                lines_changed_90d: 3,
-                unique_authors: 1,
-                ..Default::default()
-            },
-        );
-        let ranked = rank_hotspots(&per_file, &churn, 10);
-        assert_eq!(ranked[0].path, "hot.rs");
-        assert!(ranked[0].churn_adjusted_hotspot > ranked[1].churn_adjusted_hotspot);
     }
 }

@@ -1025,3 +1025,578 @@ fn human_lens_omits_zeroed_audit_metrics_on_gate_refusal() {
     assert!(verbose_out.contains("Refusal:"));
     assert!(!verbose_out.contains("Safety:"));
 }
+
+fn make_shape_item(path: &str, actual: u32) -> DiagnosticShapeItem {
+    DiagnosticShapeItem {
+        detector_id: "t1::file_loc_warn".to_owned(),
+        lint: "file_loc_warn".to_owned(),
+        path: path.to_owned(),
+        line: 1,
+        col: 1,
+        message: "large file".to_owned(),
+        excess: Some(Excess::FileSloc {
+            actual,
+            threshold: 500,
+        }),
+        crate_name: Some("demo".to_owned()),
+        owner: None,
+        scope: None,
+        target_kind: None,
+    }
+}
+
+fn make_churn_inquiry(
+    state: crate::metrics::churn::ChurnCollectionState,
+    caveats: Vec<crate::metrics::churn::ChurnInquiryCaveat>,
+    files: BTreeMap<String, crate::metrics::churn::FileChurnInquiry>,
+) -> crate::metrics::churn::ChurnInquiry {
+    crate::metrics::churn::ChurnInquiry {
+        schema_version: crate::metrics::churn::CHURN_INQUIRY_SCHEMA_VERSION,
+        receipt: crate::metrics::churn::ChurnReceipt {
+            state,
+            workspace_prefix: String::new(),
+            head_sha: Some("abcdef0123456789abcdef0123456789abcdef01".to_owned()),
+            head_committer_time: Some(1_700_000_000),
+            oldest_commit_time: Some(1_700_000_000 - 90 * 86_400),
+            history_span_days: Some(90),
+            is_shallow: caveats
+                .iter()
+                .any(|c| matches!(c, crate::metrics::churn::ChurnInquiryCaveat::ShallowHistory)),
+            commits_scanned: 120,
+            invalid_timestamp_commits: 0,
+            clock_skew_commits: 1,
+            unmatched_churn_paths: 4,
+            bugfix_matched_commits: 15,
+            bugfix_rate: 15.0 / 120.0,
+            caveats,
+        },
+        files,
+    }
+}
+
+#[test]
+fn churn_inquiry_ranking_classifies_revived_and_five_file_active_above_cooling() {
+    use crate::metrics::churn::{
+        ChurnActivityState, ChurnCollectionState, CommitPointer, FileChurnInquiry,
+    };
+
+    let mut ledger = base_ledger();
+    for path in ["src/revived.rs", "src/five_file.rs", "src/cooled.rs"] {
+        ledger
+            .diagnostic_shape
+            .file_loc_items
+            .push(make_shape_item(path, 800));
+    }
+
+    let mut cooled_touches = Vec::new();
+    for lag in 200u32..220 {
+        cooled_touches.push([45 * 86_400, lag, 1]);
+    }
+    let mut revived_touches = vec![[0, 0, 1], [0, 1, 1]];
+    revived_touches.extend_from_slice(&cooled_touches);
+
+    let mut files = BTreeMap::new();
+    files.insert(
+        "src/revived.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 2,
+            commits_180d: 22,
+            bugfix_commits_30d: 1,
+            bugfix_commits_180d: 5,
+            touches: revived_touches,
+            recent_commits: vec![
+                CommitPointer {
+                    short_sha: "111111111111".to_owned(),
+                    age_days: 0,
+                    files_touched: 1,
+                },
+                CommitPointer {
+                    short_sha: "222222222222".to_owned(),
+                    age_days: 0,
+                    files_touched: 1,
+                },
+            ],
+        },
+    );
+    files.insert(
+        "src/five_file.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 1,
+            commits_180d: 1,
+            touches: vec![[0, 0, 5]],
+            ..Default::default()
+        },
+    );
+    files.insert(
+        "src/cooled.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 0,
+            commits_180d: 20,
+            touches: cooled_touches,
+            ..Default::default()
+        },
+    );
+
+    let inq = make_churn_inquiry(ChurnCollectionState::Measured, Vec::new(), files);
+    ledger.metrics_snapshot = json!({
+        "churn_inquiry": serde_json::to_value(&inq).unwrap(),
+    });
+
+    let ranked = rank_diagnostic_hotspots(&ledger);
+    assert_eq!(ranked.len(), 3);
+    assert_eq!(ranked[0].path, "src/revived.rs");
+    assert_eq!(ranked[0].churn_activity, Some(ChurnActivityState::Active));
+    assert_eq!(ranked[0].cohort_size, 3);
+    assert!(ranked[0].raw_pressure > 0.0);
+    assert!(ranked[0].active_mass.unwrap() > 2.0);
+    assert_eq!(ranked[1].path, "src/five_file.rs");
+    assert_eq!(ranked[1].churn_activity, Some(ChurnActivityState::Active));
+    assert_eq!(ranked[2].path, "src/cooled.rs");
+    assert_eq!(ranked[2].churn_activity, Some(ChurnActivityState::Cooling));
+}
+
+#[test]
+fn legacy_v2_ledger_fallback_ranks_per_file_churn_and_displays_caveat() {
+    let mut ledger = base_ledger();
+    ledger
+        .diagnostic_shape
+        .file_loc_items
+        .push(make_shape_item("src/quiet.rs", 800));
+    ledger
+        .diagnostic_shape
+        .file_loc_items
+        .push(make_shape_item("src/legacy_hot.rs", 800));
+    ledger.metrics_snapshot = json!({
+        "per_file_churn": {
+            "src/legacy_hot.rs": 25,
+            "src/quiet.rs": 0
+        },
+        "churn_caveat": { "kind": "shallow_history" }
+    });
+
+    let ranked = rank_diagnostic_hotspots(&ledger);
+    assert_eq!(ranked[0].path, "src/legacy_hot.rs");
+    assert_eq!(ranked[0].churn_activity, None);
+    assert_eq!(ranked[0].active_mass, None);
+
+    let rendered = render_human(&ledger, None, &HumanLensOptions::default());
+    assert!(rendered.contains("Churn caveat: shallow git history"));
+    assert!(!rendered.contains("[churn:"));
+    assert!(!rendered.contains("[cooling]"));
+}
+
+#[test]
+fn human_default_renders_tags_caveat_collapse_and_high_priority_under_gate_pressure() {
+    use crate::metrics::churn::{
+        ChurnCollectionState, ChurnInquiryCaveat, FileChurnInquiry, TruncationReason,
+    };
+
+    let mut ledger = base_ledger();
+    ledger
+        .diagnostic_shape
+        .file_loc_items
+        .push(make_shape_item("src/hot.rs", 900));
+    ledger
+        .diagnostic_shape
+        .file_loc_items
+        .push(make_shape_item("src/cool.rs", 700));
+    ledger
+        .diagnostic_shape
+        .file_loc_items
+        .push(make_shape_item("src/untouched.rs", 650));
+
+    let mut files = BTreeMap::new();
+    files.insert(
+        "src/hot.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 4,
+            commits_180d: 8,
+            touches: vec![[0, 0, 1], [86_400, 1, 2]],
+            ..Default::default()
+        },
+    );
+    files.insert(
+        "src/cool.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 0,
+            commits_180d: 5,
+            touches: vec![[60 * 86_400, 200, 1]],
+            ..Default::default()
+        },
+    );
+
+    // Healthy run: no caveat line, explicit [churn: 4/30d] & [cooling] without colliding with [active].
+    let healthy = make_churn_inquiry(ChurnCollectionState::Measured, Vec::new(), files.clone());
+    ledger.metrics_snapshot = json!({ "churn_inquiry": serde_json::to_value(&healthy).unwrap() });
+    let healthy_out = render_human(&ledger, None, &HumanLensOptions::default());
+    assert!(healthy_out.lines().count() <= DEFAULT_HUMAN_MAX_LINES);
+    assert!(!healthy_out.contains("Churn caveat:"));
+    assert!(healthy_out.contains("[active] [churn: 4/30d]"));
+    assert!(healthy_out.contains("[cooling]"));
+
+    // Multiple caveats collapse onto 1 line with (+N more; run --verbose) and High priority survives failing gate.
+    let multi = make_churn_inquiry(
+        ChurnCollectionState::Degraded,
+        vec![
+            ChurnInquiryCaveat::ShallowHistory,
+            ChurnInquiryCaveat::Truncated {
+                reason: TruncationReason::MaxCommits,
+                limit_value: 5_000,
+                unit: "commits".to_owned(),
+            },
+            ChurnInquiryCaveat::LowClassificationConfidence {
+                bugfix_matched: 0,
+                commits_scanned: 60,
+                bugfix_rate: 0.0,
+            },
+        ],
+        files,
+    );
+    ledger.metrics_snapshot = json!({ "churn_inquiry": serde_json::to_value(&multi).unwrap() });
+
+    // Add 30 shape items and a failing gate with multiple failures to exert line pressure.
+    for i in 0..30 {
+        ledger
+            .diagnostic_shape
+            .file_loc_items
+            .push(make_shape_item(&format!("src/extra_{i:02}.rs"), 600));
+    }
+    let mut gate = make_gate(GateOutcome::Fail, &ledger);
+    gate.failures = vec![
+        GateFailureReason::NewDenies {
+            count: 2,
+            finding_ids: vec!["F-1".into(), "F-2".into()],
+        },
+        GateFailureReason::NewHazards {
+            count: 3,
+            finding_ids: vec!["F-3".into(), "F-4".into(), "F-5".into()],
+        },
+        GateFailureReason::ExpiredExemptions {
+            count: 1,
+            ids: vec!["F-6".into()],
+        },
+        GateFailureReason::NewAntiGaming {
+            count: 1,
+            finding_ids: vec!["F-7".into()],
+        },
+    ];
+    let pressured_out = render_human(
+        &ledger,
+        Some(&gate),
+        &HumanLensOptions {
+            top_hotspots: 15,
+            ..HumanLensOptions::default()
+        },
+    );
+    assert!(pressured_out.lines().count() <= DEFAULT_HUMAN_MAX_LINES);
+    let caveat_lines: Vec<&str> = pressured_out
+        .lines()
+        .filter(|l| l.starts_with("Churn caveat:"))
+        .collect();
+    assert_eq!(caveat_lines.len(), 1);
+    assert!(
+        caveat_lines[0].contains("git log capped at 5000 commits")
+            && caveat_lines[0].contains("(+2 more; run --verbose)"),
+        "unexpected caveat line: {}",
+        caveat_lines[0]
+    );
+
+    // High-priority Failed and ShallowHistory caveats also survive failing-gate line pressure.
+    let failed_inq = make_churn_inquiry(
+        ChurnCollectionState::Failed {
+            exit_code: Some(128),
+            stderr_excerpt: "fatal: not a git repository".to_owned(),
+        },
+        vec![ChurnInquiryCaveat::GitUnavailable {
+            reason: "not a git repository".to_owned(),
+        }],
+        BTreeMap::new(),
+    );
+    ledger.metrics_snapshot =
+        json!({ "churn_inquiry": serde_json::to_value(&failed_inq).unwrap() });
+    let failed_out = render_human(
+        &ledger,
+        Some(&gate),
+        &HumanLensOptions {
+            top_hotspots: 15,
+            ..HumanLensOptions::default()
+        },
+    );
+    assert!(failed_out.lines().count() <= DEFAULT_HUMAN_MAX_LINES);
+    assert!(
+        failed_out
+            .lines()
+            .any(|l| l.starts_with("Churn caveat:") && l.contains("not a git repository")),
+        "expected High-priority Failed caveat under failing-gate pressure:\n{failed_out}"
+    );
+
+    let shallow_inq = make_churn_inquiry(
+        ChurnCollectionState::Degraded,
+        vec![ChurnInquiryCaveat::ShallowHistory],
+        BTreeMap::new(),
+    );
+    ledger.metrics_snapshot =
+        json!({ "churn_inquiry": serde_json::to_value(&shallow_inq).unwrap() });
+    let shallow_out = render_human(
+        &ledger,
+        Some(&gate),
+        &HumanLensOptions {
+            top_hotspots: 15,
+            ..HumanLensOptions::default()
+        },
+    );
+    assert!(shallow_out.lines().count() <= DEFAULT_HUMAN_MAX_LINES);
+    assert!(
+        shallow_out
+            .lines()
+            .any(|l| l.starts_with("Churn caveat:") && l.contains("shallow")),
+        "expected High-priority ShallowHistory caveat under failing-gate pressure:\n{shallow_out}"
+    );
+}
+
+#[test]
+fn human_verbose_renders_receipt_decomposition_pointers_and_outside_hotspots() {
+    use crate::metrics::churn::{
+        ChurnCollectionState, ChurnInquiryCaveat, CommitPointer, FileChurnInquiry,
+    };
+
+    let mut ledger = base_ledger();
+    ledger
+        .diagnostic_shape
+        .file_loc_items
+        .push(make_shape_item("src/shape_hot.rs", 900));
+
+    let mut files = BTreeMap::new();
+    files.insert(
+        "src/shape_hot.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 3,
+            commits_180d: 6,
+            touches: vec![[0, 0, 1], [86_400, 1, 2]],
+            recent_commits: vec![
+                CommitPointer {
+                    short_sha: "aaaa11112222".to_owned(),
+                    age_days: 0,
+                    files_touched: 1,
+                },
+                CommitPointer {
+                    short_sha: "bbbb33334444".to_owned(),
+                    age_days: 1,
+                    files_touched: 2,
+                },
+            ],
+            ..Default::default()
+        },
+    );
+    files.insert(
+        "src/non_shape_active.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 5,
+            commits_180d: 5,
+            touches: vec![[0, 0, 1], [0, 1, 1]],
+            ..Default::default()
+        },
+    );
+
+    let inq = make_churn_inquiry(
+        ChurnCollectionState::Measured,
+        vec![ChurnInquiryCaveat::LowClassificationConfidence {
+            bugfix_matched: 1,
+            commits_scanned: 80,
+            bugfix_rate: 1.0 / 80.0,
+        }],
+        files,
+    );
+    ledger.metrics_snapshot = json!({ "churn_inquiry": serde_json::to_value(&inq).unwrap() });
+
+    let verbose = render_human(
+        &ledger,
+        None,
+        &HumanLensOptions {
+            verbose: true,
+            ..HumanLensOptions::default()
+        },
+    );
+    assert!(verbose.contains("Churn Receipt:"));
+    assert!(verbose.contains("commits_scanned: 120"));
+    assert!(verbose.contains("1/80"));
+    assert!(verbose.contains("raw_pressure="));
+    assert!(verbose.contains("active_mass="));
+    assert!(verbose.contains("churn_weight="));
+    assert!(verbose.contains("cohort n=1"));
+    assert!(verbose.contains("aaaa11112222 (0d ago, 1 file)"));
+    assert!(verbose.contains("bbbb33334444 (1d ago, 2 files)"));
+    assert!(verbose.contains("Active Churn Outside Shape Hotspots"));
+    assert!(verbose.contains("src/non_shape_active.rs"));
+
+    // When churn_inquiry is absent, verbose output omits Churn Receipt and Outside Hotspots.
+    let mut no_churn = base_ledger();
+    no_churn
+        .diagnostic_shape
+        .file_loc_items
+        .push(make_shape_item("src/shape_hot.rs", 900));
+    let plain_verbose = render_human(
+        &no_churn,
+        None,
+        &HumanLensOptions {
+            verbose: true,
+            ..HumanLensOptions::default()
+        },
+    );
+    assert!(!plain_verbose.contains("Churn Receipt:"));
+    assert!(!plain_verbose.contains("Active Churn Outside Shape Hotspots"));
+
+    // When churn_inquiry is present with zero active outside-shape files,
+    // verbose output renders Churn Receipt and omits Outside Hotspots.
+    let mut only_shape_files = BTreeMap::new();
+    only_shape_files.insert(
+        "src/shape_hot.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 3,
+            commits_180d: 6,
+            touches: vec![[0, 0, 1], [86_400, 1, 2]],
+            ..Default::default()
+        },
+    );
+    let shape_only_inq =
+        make_churn_inquiry(ChurnCollectionState::Measured, Vec::new(), only_shape_files);
+    let mut present_no_outside = base_ledger();
+    present_no_outside
+        .diagnostic_shape
+        .file_loc_items
+        .push(make_shape_item("src/shape_hot.rs", 900));
+    present_no_outside.metrics_snapshot =
+        json!({ "churn_inquiry": serde_json::to_value(&shape_only_inq).unwrap() });
+    let present_verbose = render_human(
+        &present_no_outside,
+        None,
+        &HumanLensOptions {
+            verbose: true,
+            ..HumanLensOptions::default()
+        },
+    );
+    assert!(present_verbose.contains("Churn Receipt:"));
+    assert!(!present_verbose.contains("Active Churn Outside Shape Hotspots"));
+}
+
+#[test]
+fn fix_plan_appends_active_churn_suffix_only_on_existing_invariant_findings() {
+    use crate::metrics::churn::{ChurnCollectionState, FileChurnInquiry};
+
+    let mut ledger = base_ledger();
+    ledger.findings.push(make_finding(FindingSpec {
+        id: "F-one",
+        detector_id: "hir::panic_in_drop",
+        lint: "panic_in_drop",
+        severity: Severity::Deny,
+        axis: Axis::Wcet,
+        plane: DetectorPlane::Invariant(InvariantKind::Hazard),
+        path: "src/one_commit.rs",
+        line: 10,
+        message: "panic in drop",
+        evidence: None,
+    }));
+    ledger.findings.push(make_finding(FindingSpec {
+        id: "F-many",
+        detector_id: "hir::unwrap_in_result_fn",
+        lint: "unwrap_in_result_fn",
+        severity: Severity::Warn,
+        axis: Axis::Correctness,
+        plane: DetectorPlane::Invariant(InvariantKind::Hazard),
+        path: "src/many_commits.rs",
+        line: 20,
+        message: "unwrap in Result fn",
+        evidence: None,
+    }));
+    ledger.findings.push(make_finding(FindingSpec {
+        id: "F-cool",
+        detector_id: "hir::unwrap_in_result_fn",
+        lint: "unwrap_in_result_fn",
+        severity: Severity::Warn,
+        axis: Axis::Correctness,
+        plane: DetectorPlane::Invariant(InvariantKind::Hazard),
+        path: "src/cooling.rs",
+        line: 30,
+        message: "unwrap in Result fn",
+        evidence: None,
+    }));
+
+    let mut files = BTreeMap::new();
+    files.insert(
+        "src/one_commit.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 1,
+            commits_180d: 1,
+            touches: vec![[0, 0, 1]],
+            ..Default::default()
+        },
+    );
+    files.insert(
+        "src/many_commits.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 4,
+            commits_180d: 6,
+            touches: vec![[0, 0, 1], [86_400, 1, 1]],
+            ..Default::default()
+        },
+    );
+    files.insert(
+        "src/cooling.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 0,
+            commits_180d: 5,
+            touches: vec![[60 * 86_400, 100, 1]],
+            ..Default::default()
+        },
+    );
+    // Actively churning file with ZERO invariant findings must NEVER become a standalone task.
+    files.insert(
+        "src/churn_only_clean.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 10,
+            commits_180d: 10,
+            touches: vec![[0, 0, 1]],
+            ..Default::default()
+        },
+    );
+
+    let inq = make_churn_inquiry(ChurnCollectionState::Measured, Vec::new(), files);
+    ledger.metrics_snapshot = json!({ "churn_inquiry": serde_json::to_value(&inq).unwrap() });
+
+    let md = render_fix_plan(&ledger, None);
+    assert!(md.contains("(`F-one`) [active churn: 1 commit in 30d]"));
+    assert!(md.contains("(`F-many`) [active churn: 4 commits in 30d]"));
+    assert!(md.contains("(`F-cool`)\n"));
+    assert!(!md.contains("src/churn_only_clean.rs"));
+}
+
+#[test]
+fn agent_json_omits_all_churn_fields_when_churn_inquiry_populated() {
+    use crate::metrics::churn::{ChurnCollectionState, FileChurnInquiry};
+
+    let mut ledger = base_ledger();
+    let mut files = BTreeMap::new();
+    files.insert(
+        "src/hot.rs".to_owned(),
+        FileChurnInquiry {
+            commits_30d: 7,
+            commits_180d: 14,
+            touches: vec![[0, 0, 1]],
+            ..Default::default()
+        },
+    );
+    let inq = make_churn_inquiry(ChurnCollectionState::Measured, Vec::new(), files);
+    ledger.metrics_snapshot = json!({
+        "churn_inquiry": serde_json::to_value(&inq).unwrap(),
+        "per_file_churn": { "src/hot.rs": 14 },
+        "churn_caveat": { "kind": "shallow_history" }
+    });
+
+    let gate = make_gate(GateOutcome::Pass, &ledger);
+    let env = build_agent_json_envelope(&ledger, &gate, None, None);
+    let raw = render_agent_json(&env).unwrap();
+    assert!(!raw.contains("churn_inquiry"));
+    assert!(!raw.contains("per_file_churn"));
+    assert!(!raw.contains("churn_caveat"));
+    assert!(!raw.contains("active_mass"));
+}

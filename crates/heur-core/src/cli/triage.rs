@@ -91,24 +91,29 @@ pub(super) fn build_metrics_snapshot(
     }
 
     if with_churn {
-        let churn_root = invocation_cwd.unwrap_or(config_root);
-        match crate::metrics::churn::collect_churn(churn_root) {
-            Ok(index) => {
-                let mut per_file_churn = Map::new();
-                for (path, entry) in &index {
-                    let norm = crate::path_identity::normalize(path);
-                    let commits = entry.commits_90d.max(entry.commits_180d);
-                    per_file_churn.insert(norm, json!(commits));
-                }
-                root.insert("per_file_churn".to_string(), Value::Object(per_file_churn));
-                if let Some(caveat) = crate::metrics::churn::detect_caveat(churn_root, &index) {
-                    if let Ok(val) = serde_json::to_value(&caveat) {
-                        root.insert("churn_caveat".to_string(), val);
-                    }
-                }
+        let scanned_set: BTreeSet<String> = telemetry
+            .sloc_index
+            .iter()
+            .map(|(p, _)| crate::path_identity::normalize(p))
+            .collect();
+        let inquiry =
+            crate::metrics::churn::collect_churn_inquiry(cache.workspace_root(), &scanned_set);
+        if let Ok(val) = serde_json::to_value(&inquiry) {
+            root.insert("churn_inquiry".to_string(), val);
+        }
+        if !matches!(
+            inquiry.receipt.state,
+            crate::metrics::churn::ChurnCollectionState::Failed { .. }
+        ) {
+            let mut per_file_churn = Map::new();
+            for (path, entry) in &inquiry.files {
+                per_file_churn.insert(path.clone(), json!(u64::from(entry.commits_180d)));
             }
-            Err(err) => {
-                eprintln!("heur {caller}: --with-churn failed: {err}");
+            root.insert("per_file_churn".to_string(), Value::Object(per_file_churn));
+        }
+        if let Some(caveat) = inquiry.primary_legacy_caveat() {
+            if let Ok(val) = serde_json::to_value(&caveat) {
+                root.insert("churn_caveat".to_string(), val);
             }
         }
     }

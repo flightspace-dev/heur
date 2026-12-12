@@ -338,6 +338,13 @@ pub(super) fn execute_v2_run(req: &RunRequest<'_>) -> Result<RunOutput, RunError
         );
     }
 
+    if req.with_churn && !run_t1 {
+        eprintln!(
+            "heur {}: warning: --with-churn ignored because tier T1 is not active",
+            req.caller
+        );
+    }
+
     let needs_run_dir =
         run_t2 || (run_t1 && req.clippy.run) || req.keep_artifacts || req.always_prepare_run_dir;
     let prepared = if needs_run_dir {
